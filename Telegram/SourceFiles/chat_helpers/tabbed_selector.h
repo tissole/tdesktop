@@ -66,6 +66,7 @@ struct FileChosen {
 	std::shared_ptr<Data::EmojiStatusCollectible> collectible;
 	TextWithTags caption;
 	bool needsCaption = false;
+	bool rightClick = false;
 };
 
 struct PhotoChosen {
@@ -76,6 +77,7 @@ struct PhotoChosen {
 struct EmojiChosen {
 	EmojiPtr emoji;
 	Ui::MessageSendingAnimationFrom messageSendingFrom;
+	bool rightClick = false;
 };
 
 using InlineChosen = InlineBots::ResultSelected;
@@ -84,7 +86,9 @@ enum class TabbedSelectorMode {
 	Full,
 	EmojiOnly,
 	CustomEmojiOnly,
+	CustomEmojiAndGifs,
 	StickersOnly,
+	StickersAndGifs,
 	MediaEditor,
 	EmojiStatus,
 	ChannelStatus,
@@ -148,6 +152,9 @@ public:
 	[[nodiscard]] rpl::producer<FileChosen> fileChosen() const;
 	[[nodiscard]] rpl::producer<PhotoChosen> photoChosen() const;
 	[[nodiscard]] rpl::producer<InlineChosen> inlineResultChosen() const;
+	[[nodiscard]] rpl::producer<> photoRequests() const;
+	[[nodiscard]] rpl::producer<> audioRequests() const;
+	[[nodiscard]] rpl::producer<> linkRequests() const;
 
 	[[nodiscard]] rpl::producer<> cancelled() const;
 	[[nodiscard]] rpl::producer<> checkForHide() const;
@@ -162,7 +169,10 @@ public:
 	void provideRecentEmoji(
 		const std::vector<EmojiStatusId> &customRecentList);
 	void setMarkedCustomIds(const base::flat_set<DocumentId> &ids);
+	void setMarkedCustomPainter(
+		Fn<void(QPainter&, QRect, DocumentId)> painter);
 	void setSearchRightReserved(int value);
+	void refreshSearchColors();
 
 	void hideFinished();
 	void showStarted();
@@ -257,6 +267,7 @@ private:
 	bool hasMasksTab() const;
 	Tab createTab(SelectorTab type, int index);
 
+	void refreshRounding();
 	void paintSlideFrame(QPainter &p);
 	void paintBgRoundedPart(QPainter &p);
 	void paintContent(QPainter &p);
@@ -283,6 +294,7 @@ private:
 	void createTabsSlider();
 	void fillTabsSliderSections();
 	void updateTabsSliderGeometry();
+	[[nodiscard]] int tabsSliderHeight() const;
 	void switchTab();
 
 	not_null<Tab*> getTab(int index);

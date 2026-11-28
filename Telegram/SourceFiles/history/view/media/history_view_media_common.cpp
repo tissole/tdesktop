@@ -429,7 +429,7 @@ QSize CountPhotoMediaSize(
 		QSize desired,
 		int newWidth,
 		int maxWidth) {
-	const auto media = CountMediaSize(desired, qMin(newWidth, maxWidth));
+	const auto media = CountMediaSize(desired, std::min(newWidth, maxWidth));
 	return (media.height() <= newWidth)
 		? media
 		: NonEmptySize(
@@ -681,7 +681,8 @@ void ShowAgeVerificationRequired(
 		}
 		const auto has = Core::App().mediaDevices().recordAvailability();
 		const auto available = Webview::Availability();
-		const auto bot = (*state->bot)->asUser();
+		const auto peer = *state->bot;
+		const auto bot = peer ? peer->asUser() : nullptr;
 		if (available.error == Webview::Available::Error::None
 			&& has == Webrtc::RecordAvailability::VideoAndAudio
 			&& sensitive->canChangeCurrent()

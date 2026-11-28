@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_todo_lists.h"
 #include "api/api_self_destruct.h"
 #include "api/api_sensitive_content.h"
+#include "api/api_share_themes.h"
 #include "api/api_global_privacy.h"
 #include "api/api_reactions_notify_settings.h"
 #include "api/api_updates.h"
@@ -60,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/welcome_messages.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/data_changes.h"
+#include "data/data_chat_participant_status.h"
 #include "data/data_document.h"
 #include "data/data_drafts.h"
 #include "data/data_media_types.h"
@@ -130,6 +132,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/download_manager_mtproto.h"
 #include "storage/file_upload.h"
 #include "storage/storage_account.h"
+#include "tgw/tgw_storage.h"
 
 #include <set>
 
@@ -267,6 +270,30 @@ void ShowChannelsLimitBox(not_null<PeerData*> peer) {
 		action.replaceMediaOf);
 }
 
+[[nodiscard]] std::unique_ptr<FileLoadTask> PrepareVideoCoverTask(
+		not_null<Main::Session*> session,
+		Ui::PreparedFile &file,
+		const FileLoadTo &to) {
+	return file.videoCover
+		? std::make_unique<FileLoadTask>(FileLoadTask::Args{
+			.session = session,
+			.filepath = file.videoCover->path,
+			.content = file.videoCover->content,
+			.information = std::move(file.videoCover->information),
+			.videoCover = nullptr,
+			.type = SendMediaType::Photo,
+			.to = to,
+			.caption = TextWithTags(),
+			.spoiler = false,
+			.album = nullptr,
+			.forceFile = false,
+			// Keep the cover at the 2560px large-photo limit.
+			.sendLargePhotos = true,
+			.idOverride = 0,
+		})
+		: nullptr;
+}
+
 [[nodiscard]] QString FormatVideoTimestamp(TimeId seconds) {
 	const auto minutes = seconds / 60;
 	const auto hours = minutes / 60;
@@ -275,6 +302,20 @@ void ShowChannelsLimitBox(not_null<PeerData*> peer) {
 		: minutes
 		? u"%1m%2s"_q.arg(minutes).arg(seconds % 60)
 		: QString::number(seconds);
+}
+
+[[nodiscard]] MessageIdsList SentMessageIds(
+		const MTPUpdates &updates,
+		PeerId peerId) {
+	auto result = MessageIdsList();
+	updates.match([&](const MTPDupdates &data) {
+		for (const auto &update : data.vupdates().v) {
+			update.match([&](const MTPDupdateMessageID &id) {
+				result.push_back(FullMsgId(peerId, id.vid().v));
+			}, [](const auto &) {});
+		}
+	}, [](const auto &) {});
+	return result;
 }
 
 } // namespace
@@ -862,6 +903,7 @@ ApiWrap::ApiWrap(not_null<Main::Session*> session)
 , _usernames(std::make_unique<Api::Usernames>(this))
 , _websites(std::make_unique<Api::Websites>(this))
 , _peerColors(std::make_unique<Api::PeerColors>(this))
+, _shareThemes(std::make_unique<Api::ShareThemes>(this))
 , _takeoutInitRetryTimer([=] { initTakeoutSession(); }) {
 	crl::on_main(session, [=] {
 		// You can't use _session->lifetime() in the constructor,
@@ -885,14 +927,7 @@ void ApiWrap::ProcessRecentSelfForwards(
 		const MTPUpdates &updates,
 		PeerId targetPeerId,
 		PeerId fromPeerId) {
-	auto newIds = MessageIdsList();
-	updates.match([&](const MTPDupdates &data) {
-		for (const auto &update : data.vupdates().v) {
-			update.match([&](const MTPDupdateMessageID &d) {
-				newIds.push_back(FullMsgId(targetPeerId, d.vid().v));
-			}, [](const auto &) {});
-		}
-	}, [](const auto &) {});
+	const auto newIds = SentMessageIds(updates, targetPeerId);
 	if (!newIds.empty()) {
 		session->data().addRecentSelfForwards({
 			.fromPeerId = fromPeerId,
@@ -1302,6 +1337,9 @@ void ApiWrap::sendMessageFail(
 				topic->setClosed(true);
 			}
 		}
+	}
+	if (itemId) {
+		_session->data().histories().checkReplyTargetSent(itemId, MsgId());
 	}
 }
 
@@ -2219,6 +2257,7 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
 void ApiWrap::deleteAllFromParticipant(
 		not_null<ChannelData*> channel,
 		not_null<PeerData*> from) {
+	Tgw::ClearParticipantStorage(_session, channel->id, from->id);
 	const auto history = _session->data().historyLoaded(channel);
 	const auto ids = history
 		? history->collectMessagesFromParticipantToDelete(from)
@@ -2857,7 +2896,12 @@ void ApiWrap::saveDraftToCloudDelayed(not_null<Data::Thread*> thread) {
 	if (ShouldSkipPlainDraftCloudSave(_session, thread)) {
 		return;
 	}
-	_draftsSaveRequestIds.emplace(base::make_weak(thread), 0);
+	const auto [i, inserted] = _draftSaves.emplace(
+		base::make_weak(thread),
+		DraftSaveState());
+	if (!inserted && i->second.requestId) {
+		i->second.changedWhileSaving = true;
+	}
 	if (!_draftsSaveTimer.isActive()) {
 		_draftsSaveTimer.callOnce(kSaveCloudDraftTimeout);
 	}
@@ -2918,7 +2962,9 @@ void ApiWrap::clearHistory(not_null<PeerData*> peer, bool revoke) {
 }
 
 void ApiWrap::deleteConversation(not_null<PeerData*> peer, bool revoke) {
-	if (const auto chat = peer->asChat()) {
+	const auto chat = peer->asChat();
+	// Leaving first hands a legacy group to its successor at once.
+	if (chat && !(revoke && chat->amCreator())) {
 		request(MTPmessages_DeleteChatUser(
 			MTP_flags(0),
 			chat->inputChat(),
@@ -3094,7 +3140,7 @@ mtpRequestId ApiWrap::saveDraftToCloud(
 	if (!requestId) {
 		return 0;
 	}
-	_draftsSaveRequestIds.emplace_or_assign(weak, requestId);
+	_draftSaves.emplace_or_assign(weak, DraftSaveState{ requestId });
 	return requestId;
 }
 
@@ -3197,9 +3243,9 @@ mtpRequestId ApiWrap::savePreparedDraftToCloud(
 		if (cloudDraft) {
 			cloudDraft->saveRequestId = id;
 		}
-		const auto i = _draftsSaveRequestIds.find(weak);
-		if (i != _draftsSaveRequestIds.cend()) {
-			i->second = id;
+		const auto i = _draftSaves.find(weak);
+		if (i != _draftSaves.cend()) {
+			i->second.requestId = id;
 		}
 	};
 	const auto failCleanup = [=](
@@ -3221,11 +3267,17 @@ mtpRequestId ApiWrap::savePreparedDraftToCloud(
 				}
 			}
 		}
-		const auto i = _draftsSaveRequestIds.find(weak);
-		if (i != _draftsSaveRequestIds.cend()
-			&& i->second == requestId) {
-			_draftsSaveRequestIds.erase(i);
+		const auto i = _draftSaves.find(weak);
+		if (i != _draftSaves.cend()
+			&& i->second.requestId == requestId) {
+			const auto changed = i->second.changedWhileSaving;
+			_draftSaves.erase(i);
 			checkQuitPreventFinished();
+			if (changed) {
+				if (const auto strong = weak.get()) {
+					saveDraftToCloudDelayed(strong);
+				}
+			}
 		}
 		if (callbacks && callbacks->fail) {
 			callbacks->fail(error);
@@ -3262,11 +3314,17 @@ mtpRequestId ApiWrap::savePreparedDraftToCloud(
 					history->draftSavedToCloud(topicRootId, monoforumPeerId);
 				}
 			}
-			const auto i = _draftsSaveRequestIds.find(weak);
-			if (i != _draftsSaveRequestIds.cend()
-				&& i->second == requestId) {
-				_draftsSaveRequestIds.erase(i);
+			const auto i = _draftSaves.find(weak);
+			if (i != _draftSaves.cend()
+				&& i->second.requestId == requestId) {
+				const auto changed = i->second.changedWhileSaving;
+				_draftSaves.erase(i);
 				checkQuitPreventFinished();
+				if (changed) {
+					if (const auto strong = weak.get()) {
+						saveDraftToCloudDelayed(strong);
+					}
+				}
 			}
 			if (callbacks && callbacks->done) {
 				callbacks->done();
@@ -3307,18 +3365,18 @@ mtpRequestId ApiWrap::savePreparedDraftToCloud(
 }
 
 void ApiWrap::saveDraftsToCloud() {
-	for (auto i = begin(_draftsSaveRequestIds); i != end(_draftsSaveRequestIds);) {
+	for (auto i = begin(_draftSaves); i != end(_draftSaves);) {
 		const auto weak = i->first;
 		const auto thread = weak.get();
 		if (!thread) {
-			i = _draftsSaveRequestIds.erase(i);
+			i = _draftSaves.erase(i);
 			continue;
-		} else if (i->second) {
+		} else if (i->second.requestId) {
 			++i;
 			continue; // sent already - keep in-flight saves tracked so
 			          // quit prevention waits for their done/fail handler.
 		} else if (ShouldSkipPlainDraftCloudSave(_session, thread)) {
-			i = _draftsSaveRequestIds.erase(i);
+			i = _draftSaves.erase(i);
 			continue;
 		}
 
@@ -3338,20 +3396,26 @@ void ApiWrap::saveDraftsToCloud() {
 				monoforumPeerId,
 				nullptr);
 		}
-		i->second = savePreparedDraftToCloud(thread, *cloudDraft, true);
-		if (!i->second) {
-			i = _draftsSaveRequestIds.erase(i);
+		const auto requestId = savePreparedDraftToCloud(
+			thread,
+			*cloudDraft,
+			true);
+		if (!requestId) {
+			i = _draftSaves.erase(i);
 			continue;
 		}
+		i->second = DraftSaveState{ requestId };
 		++i;
 	}
 }
 
 bool ApiWrap::isQuitPrevent() {
-	if (!_draftsSaveRequestIds.empty()) {
+	if (!_draftSaves.empty()) {
 		LOG(("ApiWrap prevents quit, saving drafts..."));
 		saveDraftsToCloud();
-		return true;
+		if (!_draftSaves.empty()) {
+			return true;
+		}
 	}
 	const auto active = EnhancedForward::activeJobPeer();
 	if (active.has_value() && !EnhancedForward::isPaused(*active)) {
@@ -3363,7 +3427,7 @@ bool ApiWrap::isQuitPrevent() {
 }
 
 void ApiWrap::checkQuitPreventFinished() {
-	if (_draftsSaveRequestIds.empty()) {
+	if (_draftSaves.empty()) {
 		if (Core::Quitting()) {
 			LOG(("ApiWrap doesn't prevent quit any more."));
 		}
@@ -3414,11 +3478,6 @@ void ApiWrap::clearWebPageRequest(not_null<WebPageData*> page) {
 	if (_webPagesPending.empty() && _webPagesTimer.isActive()) {
 		_webPagesTimer.cancel();
 	}
-}
-
-void ApiWrap::clearWebPageRequests() {
-	_webPagesPending.clear();
-	_webPagesTimer.cancel();
 }
 
 void ApiWrap::resolveWebPages() {
@@ -3651,6 +3710,10 @@ void ApiWrap::refreshFileReference(
 				request(MTPstories_GetStoriesByID(
 					_session->data().peer(storyId.peer)->input(),
 					MTP_vector<MTPint>(1, MTP_int(storyId.story))));
+			} else if ((item->isScheduled() || item->isBusinessShortcut())
+				&& (item->isSending() || item->hasFailed())) {
+				// Not sent yet, there is no server id to request.
+				fail();
 			} else if (item->isScheduled()) {
 				const auto realId = _session->scheduledMessages().lookupId(
 					item);
@@ -4212,6 +4275,16 @@ void ApiWrap::resolveJumpToDate(
 		Dialogs::Key chat,
 		const QDate &date,
 		Fn<void(not_null<PeerData*>, MsgId)> callback) {
+	resolveJumpToTime(
+		chat,
+		TimeId(date.startOfDay().toSecsSinceEpoch()),
+		std::move(callback));
+}
+
+void ApiWrap::resolveJumpToTime(
+		Dialogs::Key chat,
+		TimeId when,
+		Fn<void(not_null<PeerData*>, MsgId)> callback) {
 	if (const auto peer = chat.peer()) {
 		const auto topic = chat.topic();
 		const auto sublist = chat.sublist();
@@ -4219,27 +4292,27 @@ void ApiWrap::resolveJumpToDate(
 		const auto monoforumPeerId = sublist
 			? sublist->sublistPeer()->id
 			: PeerId();
-		resolveJumpToHistoryDate(
+		resolveJumpToHistoryTime(
 			peer,
 			rootId,
 			monoforumPeerId,
-			date,
+			when,
 			std::move(callback));
 	}
 }
 
 template <typename Callback>
-void ApiWrap::requestMessageAfterDate(
+void ApiWrap::requestMessageAfterTime(
 	not_null<PeerData*> peer,
 	MsgId topicRootId,
 	PeerId monoforumPeerId,
-	const QDate &date,
+	TimeId when,
 	Callback &&callback) {
 	// API returns a message with date <= offset_date.
 	// So we request a message with offset_date = desired_date - 1 and add_offset = -1.
 	// This should give us the first message with date >= desired_date.
 	const auto offsetId = 0;
-	const auto offsetDate = static_cast<int>(date.startOfDay().toSecsSinceEpoch()) - 1;
+	const auto offsetDate = when - 1;
 	const auto addOffset = -1;
 	const auto limit = 1;
 	const auto maxId = 0;
@@ -4297,11 +4370,11 @@ void ApiWrap::requestMessageAfterDate(
 			}
 			_takeoutLastRefresh = now;
 			setTakeoutId(std::nullopt);
-			ensureJumpToDateTakeout(
+			ensureJumpToTimeTakeout(
 				peer,
 				topicRootId,
 				monoforumPeerId,
-				date,
+				when,
 				std::move(sharedCallback));
 			return true;
 		}).send();
@@ -4349,11 +4422,11 @@ void ApiWrap::requestMessageAfterDate(
 		if (takeoutActive || !needsTakeout) {
 			sendTakeoutWrapped(buildForum());
 		} else {
-			ensureJumpToDateTakeout(
+			ensureJumpToTimeTakeout(
 				peer,
 				topicRootId,
 				monoforumPeerId,
-				date,
+				when,
 				std::forward<Callback>(callback));
 		}
 	} else if (monoforumPeerId) {
@@ -4372,73 +4445,73 @@ void ApiWrap::requestMessageAfterDate(
 		if (takeoutActive || !needsTakeout) {
 			sendTakeoutWrapped(buildHistory());
 		} else {
-			ensureJumpToDateTakeout(
+			ensureJumpToTimeTakeout(
 				peer,
 				topicRootId,
 				monoforumPeerId,
-				date,
+				when,
 				std::forward<Callback>(callback));
 		}
 	}
 }
 
 template <typename Callback>
-void ApiWrap::ensureJumpToDateTakeout(
+void ApiWrap::ensureJumpToTimeTakeout(
 		not_null<PeerData*> peer,
 		MsgId topicRootId,
 		PeerId monoforumPeerId,
-		const QDate &date,
+		TimeId when,
 		Callback &&callback) {
 	if (!peer->isRestricted()) {
-		requestMessageAfterDate(
+		requestMessageAfterTime(
 			peer,
 			topicRootId,
 			monoforumPeerId,
-			date,
+			when,
 			callback);
 		return;
 	}
 	ensureTakeout(peer, [=](bool) {
-		requestMessageAfterDate(
+		requestMessageAfterTime(
 			peer,
 			topicRootId,
 			monoforumPeerId,
-			date,
+			when,
 			callback);
 	});
 }
 
-void ApiWrap::resolveJumpToHistoryDate(
+void ApiWrap::resolveJumpToHistoryTime(
 		not_null<PeerData*> peer,
 		MsgId topicRootId,
 		PeerId monoforumPeerId,
-		const QDate &date,
+		TimeId when,
 		Fn<void(not_null<PeerData*>, MsgId)> callback) {
 	if (const auto channel = peer->migrateTo()) {
-		return resolveJumpToHistoryDate(
+		return resolveJumpToHistoryTime(
 			channel,
 			topicRootId,
 			monoforumPeerId,
-			date,
+			when,
 			std::move(callback));
 	}
 	const auto jumpToDateInPeer = [=] {
-		requestMessageAfterDate(
+		requestMessageAfterTime(
 			peer,
 			topicRootId,
 			monoforumPeerId,
-			date,
+			when,
 			[=](MsgId itemId) { callback(peer, itemId); });
 	};
 	const auto migrated = (topicRootId || monoforumPeerId)
 		? nullptr
 		: peer->migrateFrom();
 	if (migrated) {
-		requestMessageAfterDate(
+		requestMessageAfterTime(
 			migrated,
 			MsgId(),
 			PeerId(),
-			date,
+			when,
 			[=](MsgId itemId) {
 				if (itemId) {
 					callback(migrated, itemId);
@@ -4771,6 +4844,45 @@ void ApiWrap::failTakeoutRequests() {
 	}
 }
 
+void ApiWrap::requestPinnedMessagesIfNeeded(
+		not_null<PeerData*> peer,
+		MsgId messageId,
+		MsgId topicRootId,
+		PeerId monoforumPeerId) {
+	if (!IsServerMsgId(messageId)) {
+		return;
+	}
+	const auto requestOne = [&](MsgId topic, PeerId mono) {
+		const auto snapshot = _session->storage().snapshot(
+			Storage::SharedMediaQuery(
+				Storage::SharedMediaKey(
+					peer->id,
+					topic,
+					mono,
+					SharedMediaType::Pinned,
+					messageId),
+				0,
+				0));
+		if (!snapshot.count || snapshot.messageIds.contains(messageId)) {
+			return;
+		}
+		requestSharedMedia(
+			peer,
+			topic,
+			mono,
+			SharedMediaType::Pinned,
+			messageId,
+			SliceType::Around);
+	};
+	requestOne(MsgId(0), PeerId(0));
+	if (topicRootId && peer->forumTopicFor(topicRootId)) {
+		requestOne(topicRootId, PeerId(0));
+	}
+	if (monoforumPeerId && peer->monoforumSublistFor(monoforumPeerId)) {
+		requestOne(MsgId(0), monoforumPeerId);
+	}
+}
+
 void ApiWrap::sharedMediaDone(
 		not_null<PeerData*> peer,
 		MsgId topicRootId,
@@ -4843,7 +4955,7 @@ void ApiWrap::sendAction(const SendAction &action) {
 			: nullptr;
 		if (topic) {
 			topic->readTillEnd();
-		} else if (sublist) {
+		} else if (sublist && sublist->parentChat()) {
 			sublist->readTillEnd();
 		} else {
 			_session->data().histories().readInbox(action.history);
@@ -4885,13 +4997,16 @@ void ApiWrap::finishForwarding(const SendAction &action) {
 	}
 }
 
-void ApiWrap::forwardMessages(
+FullMsgId ApiWrap::forwardMessages(
 		Data::ResolvedForwardDraft &&draft,
 		SendAction action,
 		FnMut<void()> &&successCallback,
+		Fn<void(const MessageIdsList&)> sentCallback,
 		std::shared_ptr<EnhancedForward::SavedJob> resumeJob,
 		std::optional<TimeId> videoTimestamp) {
 	Expects(!draft.items.empty() || resumeJob);
+
+	auto &histories = _session->data().histories();
 
 	for (auto i = begin(draft.items); i != end(draft.items);) {
 		const auto item = *i;
@@ -4906,7 +5021,7 @@ void ApiWrap::forwardMessages(
 		if (successCallback) {
 			successCallback();
 		}
-		return;
+		return {};
 	}
 	draft.options = HistoryView::Controls::NormalizeForwardOptions(
 		_session,
@@ -4918,7 +5033,10 @@ void ApiWrap::forwardMessages(
 		if (successCallback) {
 			successCallback();
 		}
-		return;
+		if (sentCallback) {
+			sentCallback({});
+		}
+		return {};
 	}
 
 	auto split = EnhancedForward::classifyItems(draft.items);
@@ -4977,7 +5095,7 @@ void ApiWrap::forwardMessages(
 				if (shared) {
 					shared->callback();
 				}
-				return;
+				return {};
 			}
 			draft.items = std::move(normalItems);
 		}
@@ -5008,7 +5126,7 @@ void ApiWrap::forwardMessages(
 			std::move(completion),
 			videoTimestamp,
 			split.gate);
-		return;
+		return {};
 	}
 
 	// Copy+Album - photo/video via SendMultiMedia with grouping
@@ -5685,7 +5803,7 @@ void ApiWrap::forwardMessages(
 		}
 		};
 		(*refreshAndSend)();
-		return;
+		return {};
 	}
 
 	if (splitForward) {
@@ -5763,6 +5881,7 @@ void ApiWrap::forwardMessages(
 	auto ids = QVector<MTPint>();
 	auto randomIds = QVector<MTPlong>();
 	auto localIds = std::shared_ptr<base::flat_map<uint64, FullMsgId>>();
+	auto localId = FullMsgId();
 	auto chunkItems = std::make_shared<std::vector<not_null<HistoryItem*>>>();
 	const auto forwardOptions = draft.options;
 	const auto groupOptions = draft.groupOptions;
@@ -5837,6 +5956,9 @@ void ApiWrap::forwardMessages(
 			if (!scheduled) {
 				_session->api().updates().checkForSentToScheduled(result);
 			}
+			if (sentCallback) {
+				sentCallback(SentMessageIds(result, peer->id));
+			}
 			if (shared && !--shared->requestsLeft) {
 				shared->callback();
 			}
@@ -5848,6 +5970,9 @@ void ApiWrap::forwardMessages(
 		const auto failCallback = [=, this](
 				const MTP::Error &error,
 				const MTP::Response &) {
+			if (sentCallback) {
+				sentCallback({});
+			}
 			if (error.type() == u"CHAT_FORWARDS_RESTRICTED"_q
 				&& itemsCopy
 				&& !itemsCopy->empty()) {
@@ -5872,7 +5997,7 @@ void ApiWrap::forwardMessages(
 			history,
 			action.replyTo,
 			uint64(0),
-			buildMessage,
+			std::move(buildMessage),
 			doneCallback,
 			failCallback);
 		ids.resize(0);
@@ -5883,43 +6008,50 @@ void ApiWrap::forwardMessages(
 
 	ids.reserve(count);
 	randomIds.reserve(count);
-	for (const auto &item : draft.items) {
-		const auto randomId = base::RandomValue<uint64>();
-		if (genClientSideMessage) {
-			const auto newId = FullMsgId(
-				peer->id,
-				_session->data().nextLocalMessageId());
-			history->addNewLocalMessage({
-				.id = newId.msg,
-				.flags = flags,
-				.from = NewMessageFromId(action),
-				.replyTo = {
-					.topicRootId = topMsgId,
-					.monoforumPeerId = monoforumPeerId,
-				},
-				.date = NewMessageDate(action.options),
-				.shortcutId = action.options.shortcutId,
-				.starsPaid = action.options.starsApproved,
-				.postAuthor = NewMessagePostAuthor(action),
-				.suggest = HistoryMessageSuggestInfo(action.options),
-			}, item);
-			_session->data().registerMessageRandomId(randomId, newId);
-			if (!localIds) {
-				localIds = std::make_shared<base::flat_map<uint64, FullMsgId>>();
+	for (const auto &range : collected) {
+		fromEphemeral = range.fromEphemeral;
+		for (const auto &item : range.items) {
+			const auto randomId = base::RandomValue<uint64>();
+			if (genClientSideMessage) {
+				const auto newId = FullMsgId(
+					peer->id,
+					_session->data().nextLocalMessageId());
+				history->addNewLocalMessage({
+					.id = newId.msg,
+					.flags = flags,
+					.from = NewMessageFromId(action),
+					.replyTo = {
+						.topicRootId = topMsgId,
+						.monoforumPeerId = monoforumPeerId,
+					},
+					.date = NewMessageDate(action.options),
+					.shortcutId = action.options.shortcutId,
+					.starsPaid = action.options.starsApproved,
+					.postAuthor = NewMessagePostAuthor(action),
+					.suggest = HistoryMessageSuggestInfo(action.options),
+				}, item);
+				_session->data().registerMessageRandomId(randomId, newId);
+				if (!localIds) {
+					localIds = std::make_shared<base::flat_map<uint64, FullMsgId>>();
+				}
+				localIds->emplace(randomId, newId);
+				localId = newId;
 			}
-			localIds->emplace(randomId, newId);
+			const auto newFrom = item->history()->peer;
+			if (forwardFrom != newFrom) {
+				sendAccumulated();
+				forwardFrom = newFrom;
+			}
+			ids.push_back(range.fromEphemeral
+				? MTP_int(_session->ephemeralMessages().lookupId(item))
+				: MTP_int(item->id));
+			randomIds.push_back(MTP_long(randomId));
+			chunkItems->push_back(item);
 		}
-		const auto newFrom = item->history()->peer;
-		if (forwardFrom != newFrom) {
-			sendAccumulated();
-			forwardFrom = newFrom;
-		}
-		ids.push_back(MTP_int(item->id));
-		randomIds.push_back(MTP_long(randomId));
-		chunkItems->push_back(item);
+		sendAccumulated();
 	}
-	sendAccumulated();
 	_session->data().sendHistoryChangeNotifications();
+	return localId;
 	}
 }
 
@@ -5971,6 +6103,7 @@ void ApiWrap::startResumeEnhancedForward(
 		forwardMessages(
 			std::move(draft),
 			action,
+			nullptr,
 			nullptr,
 			jobPtr);
 		return true;
@@ -6158,23 +6291,7 @@ void ApiWrap::editMedia(
 		.filepath = file.path,
 		.content = file.content,
 		.information = std::move(file.information),
-		.videoCover = (file.videoCover
-			? std::make_unique<FileLoadTask>(FileLoadTask::Args{
-				.session = &session(),
-				.filepath = file.videoCover->path,
-				.content = file.videoCover->content,
-				.information = std::move(file.videoCover->information),
-				.videoCover = nullptr,
-				.type = SendMediaType::Photo,
-				.to = to,
-				.caption = TextWithTags(),
-				.spoiler = false,
-				.album = nullptr,
-				.forceFile = false,
-				.sendLargePhotos = true,
-				.idOverride = 0,
-			})
-			: nullptr),
+		.videoCover = PrepareVideoCoverTask(&session(), file, to),
 		.type = type,
 		.to = to,
 		.caption = caption,
@@ -6182,6 +6299,7 @@ void ApiWrap::editMedia(
 		.album = nullptr,
 		.forceFile = forceFile,
 		.sendLargePhotos = file.sendLargePhotos,
+		.archive = file.archive,
 		.idOverride = 0,
 		.displayName = file.displayName,
 	}));
@@ -6214,6 +6332,9 @@ void ApiWrap::sendFiles(
 		album = nullptr;
 	}
 	const auto to = FileLoadTaskOptions(action);
+	const auto animationAsGif = !Data::RestrictionError(
+		action.history->peer,
+		ChatRestriction::SendGifs);
 	if (album) {
 		album->options = to.options;
 	}
@@ -6240,23 +6361,7 @@ void ApiWrap::sendFiles(
 			.filepath = file.path,
 			.content = file.content,
 			.information = std::move(file.information),
-			.videoCover = (file.videoCover
-				? std::make_unique<FileLoadTask>(FileLoadTask::Args{
-					.session = &session(),
-					.filepath = file.videoCover->path,
-					.content = file.videoCover->content,
-					.information = std::move(file.videoCover->information),
-					.videoCover = nullptr,
-					.type = SendMediaType::Photo,
-					.to = to,
-					.caption = TextWithTags(),
-					.spoiler = false,
-					.album = nullptr,
-					.forceFile = false,
-					.sendLargePhotos = true,
-					.idOverride = 0,
-				})
-				: nullptr),
+			.videoCover = PrepareVideoCoverTask(&session(), file, to),
 			.type = uploadWithType,
 			.to = fileTo,
 			.caption = std::move(file.caption),
@@ -6266,6 +6371,8 @@ void ApiWrap::sendFiles(
 			.forceFile = forceFile,
 			.sendLargePhotos = file.sendLargePhotos,
 			.animationJob = file.animationJob,
+			.animationAsGif = animationAsGif,
+			.archive = file.archive,
 			.idOverride = 0,
 			.displayName = file.displayName,
 		}));
@@ -6668,7 +6775,7 @@ void ApiWrap::sendMessage(
 		_session->user()).flags;
 	TextUtilities::PrepareForSending(left, prepareFlags);
 
-	HistoryItem *lastMessage = nullptr;
+	auto lastMessage = (HistoryItem*)nullptr;
 
 	auto &histories = history->owner().histories();
 	const auto messageLengthLimit = Data::PremiumLimits(
@@ -7403,6 +7510,7 @@ void ApiWrap::sendMultiPaidMedia(
 		pumpSendingAlbums();
 		if (done) done(true);
 	}, [=](const MTP::Error &error, const MTP::Response &response) {
+		_sendingAlbums.remove(groupId);
 		if (done) done(false);
 		sendMessageFail(error, peer, randomId, itemId);
 	});
@@ -7872,4 +7980,8 @@ Api::Websites &ApiWrap::websites() {
 
 Api::PeerColors &ApiWrap::peerColors() {
 	return *_peerColors;
+}
+
+Api::ShareThemes &ApiWrap::shareThemes() {
+	return *_shareThemes;
 }

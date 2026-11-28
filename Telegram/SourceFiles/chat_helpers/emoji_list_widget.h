@@ -137,6 +137,7 @@ public:
 	void showSet(uint64 setId);
 	[[nodiscard]] uint64 currentSet(int yOffset) const;
 	void setAllowWithoutPremium(bool allow);
+	void setRightClickSelects(bool value);
 	void showMegagroupSet(ChannelData *megagroup);
 
 	// Ui::AbstractTooltipShower interface.
@@ -154,8 +155,11 @@ public:
 	void provideRecent(const std::vector<EmojiStatusId> &customRecentList);
 
 	void setMarkedCustomIds(base::flat_set<DocumentId> ids);
+	void setMarkedCustomPainter(
+		Fn<void(QPainter&, QRect, DocumentId)> painter);
 
 	void setSearchRightReserved(int value);
+	void refreshSearchColors();
 
 	void prepareExpanding();
 	void paintExpanding(
@@ -534,9 +538,12 @@ private:
 	Fn<QColor()> _customTextColor;
 	int _customSingleSize = 0;
 	bool _allowWithoutPremium = false;
+	bool _rightClickSelects = false;
+	bool _rightClick = false;
 	Ui::RoundRect _overBg;
 	Ui::RoundRect _markedBg;
 	base::flat_set<DocumentId> _markedCustomIds;
+	Fn<void(QPainter&, QRect, DocumentId)> _markedCustomPainter;
 	QImage _searchExpandCache;
 
 	std::unique_ptr<StickerPremiumMark> _premiumMark;

@@ -530,6 +530,22 @@ void VisitRichMessage(
 		documentCallback);
 }
 
+ChatId MigratedFromChatId(const MTPmessages_Messages &result) {
+	auto chatId = ChatId();
+	result.match([](const MTPDmessages_messagesNotModified &) {
+	}, [&](const auto &data) {
+		for (const auto &message : data.vmessages().v) {
+			message.match([&](const MTPDmessageService &data) {
+				data.vaction().match([&](
+						const MTPDmessageActionChannelMigrateFrom &data) {
+					chatId = data.vchat_id();
+				}, [](const auto &) {});
+			}, [](const auto &) {});
+		}
+	});
+	return chatId;
+}
+
 } // namespace
 
 struct ApiWrap::StartProcess {
@@ -2385,6 +2401,7 @@ void ApiWrap::requestMessagesCount(int localSplitIndex) {
 	requestChatMessages(
 		localSplitIndex,
 		0, // offset_id
+		0, // offset_date
 		0, // add_offset
 		1, // limit
 		false, // withRange
@@ -3341,25 +3358,70 @@ mtpRequestId ApiWrap::requestSinglePeerMigrated(
 	}, [](auto&&) -> MTPinputChannel {
 		Unexpected("Peer type in a supergroup.");
 	});
+	const auto peer = info.input;
+	const auto channelId = peerToChannel(info.peerId);
 	return mainRequest(MTPchannels_GetFullChannel(
 		input
 	)).done([=](const MTPmessages_ChatFull &result) {
-		auto info = result.match([&](
-				const MTPDmessages_chatFull &data) {
-			const auto migratedChatId = data.vfull_chat().match([&](
-					const MTPDchannelFull &data) {
-				return data.vmigrated_from_chat_id().value_or_empty();
-			}, [](auto &&other) -> BareId {
-				return 0;
-			});
-			return migratedChatId
-				? Data::ParseDialogsInfo(
-					MTP_inputPeerChat(MTP_long(migratedChatId)),
-					MTP_messages_chats(data.vchats()))
-				: Data::DialogsInfo();
+		const auto &data = result.data();
+		const auto migratedChatId = data.vfull_chat().match([&](
+				const MTPDchannelFull &data) {
+			return data.vmigrated_from_chat_id().value_or_empty();
+		}, [](auto &&other) -> BareId {
+			return 0;
 		});
-		appendSinglePeerDialogs(std::move(info));
+		if (migratedChatId) {
+			appendSinglePeerDialogs(Data::ParseDialogsInfo(
+				MTP_inputPeerChat(MTP_long(migratedChatId)),
+				MTP_messages_chats(data.vchats())));
+		} else {
+			requestSinglePeerMigratedFromHistory(peer, channelId);
+		}
 	}).send();
+}
+
+void ApiWrap::requestSinglePeerMigratedFromHistory(
+		const MTPInputPeer &peer,
+		ChannelId channelId) {
+	const auto skip = [=](const MTP::Error &) {
+		appendSinglePeerDialogs(Data::DialogsInfo());
+		return true;
+	};
+	const auto offsetId = 1;
+	const auto offsetDate = 0;
+	const auto addOffset = -1;
+	const auto limit = 1;
+	const auto maxId = 0;
+	const auto minId = 0;
+	const auto hash = uint64(0);
+	splitRequest(int(_splits.size()) - 1, MTPmessages_GetHistory(
+		peer,
+		MTP_int(offsetId),
+		MTP_int(offsetDate),
+		MTP_int(addOffset),
+		MTP_int(limit),
+		MTP_int(maxId),
+		MTP_int(minId),
+		MTP_long(hash)
+	)).done([=](const MTPmessages_Messages &result) {
+		const auto chatId = MigratedFromChatId(result);
+		if (!chatId) {
+			appendSinglePeerDialogs(Data::DialogsInfo());
+			return;
+		}
+		mainRequest(MTPmessages_GetChats(
+			MTP_vector<MTPlong>(1, MTP_long(chatId.bare))
+		)).done([=](const MTPmessages_Chats &result) {
+			auto info = Data::ParseDialogsInfo(
+				MTP_inputPeerChat(MTP_long(chatId.bare)),
+				result);
+			info.chats.erase(ranges::remove_if(info.chats, [&](
+					const Data::DialogInfo &chat) {
+				return (chat.migratedToChannelId != channelId);
+			}), end(info.chats));
+			appendSinglePeerDialogs(std::move(info));
+		}).fail(skip).send();
+	}).fail(skip).send();
 }
 
 void ApiWrap::appendSinglePeerDialogs(Data::DialogsInfo &&info) {
@@ -3770,6 +3832,7 @@ void ApiWrap::firePagePrefetch() {
 	requestChatMessages(
 		split,
 		cursor,
+		0, // offset_date
 		-kMessagesSliceLimit,
 		kMessagesSliceLimit,
 		true, // withRange
@@ -3933,6 +3996,7 @@ void ApiWrap::requestMessagesSlice() {
 	requestChatMessages(
 		_chatProcess->localSplitIndex,
 		cursor,
+		0, // offset_date
 		-kMessagesSliceLimit,
 		kMessagesSliceLimit,
 		true, // withRange
@@ -3946,6 +4010,7 @@ void ApiWrap::requestMessagesSlice() {
 void ApiWrap::requestChatMessages(
 		int splitPosition,
 		int offsetId,
+		int offsetDate,
 		int addOffset,
 		int limit,
 		bool withRange,
@@ -3985,6 +4050,7 @@ void ApiWrap::requestChatMessages(
 				requestChatMessages(
 					splitPosition,
 					offsetId,
+					offsetDate,
 					addOffset,
 					limit,
 					withRange,
@@ -4120,6 +4186,7 @@ void ApiWrap::requestChatMessages(
 						requestChatMessages(
 							splitPosition,
 							offsetId,
+							offsetDate,
 							addOffset,
 							limit,
 							withRange,
@@ -4865,17 +4932,6 @@ bool ApiWrap::loadMessageEmojiProgress(FileProgress progress) {
 	Expects(_chatProcess != nullptr);
 
 	return loadMessageFileProgress(_chatProcess->fileIndex, progress);
-}
-
-void ApiWrap::loadMessageEmojiDone(uint64 id, const QString &relativePath) {
-	const auto i = _resolvedCustomEmoji.find(id);
-	if (i != end(_resolvedCustomEmoji)) {
-		i->second.file.relativePath = relativePath;
-		if (relativePath.isEmpty()) {
-			i->second.file.skipReason = Data::File::SkipReason::Unavailable;
-		}
-	}
-	loadNextMessageFile();
 }
 
 bool ApiWrap::loadTopicEmojiProgress(FileProgress progress) {

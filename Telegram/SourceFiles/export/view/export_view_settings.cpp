@@ -1199,12 +1199,14 @@ void SettingsWidget::addSizeSlider(
 		return data.media.sizeLimit;
 	}) | rpl::on_next([=](int64 sizeLimit) {
 		const auto limit = sizeLimit / kMegabyte;
-		const auto size = QString::number(limit) + " MB";
-		label->setText(tr::lng_export_option_size_limit(
+		const auto size = QString::number(limit)
+			+ ' '
+			+ tr::lng_size_megabytes(tr::now);
+		const auto text = tr::lng_export_option_size_limit(
 			tr::now,
 			lt_size,
-			size));
-		wrap->resize(wrap->width(), label->height());
+			size);
+		label->setText(text);
 	}, label->lifetime());
 	wrap->resize(wrap->width(), label->height());
 

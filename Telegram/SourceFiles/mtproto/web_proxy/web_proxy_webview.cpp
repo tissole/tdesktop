@@ -20,7 +20,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
-#include <QtCore/QUrlQuery>
 #include <crl/crl_time.h>
 
 namespace MTP::WebProxy {
@@ -56,16 +55,12 @@ static_assert(kMaxMessageBytes >= kMaxFrameMessageBytes);
 [[nodiscard]] QString BridgeUrl(
 		const ProxyData &proxy,
 		const QString &nonce) {
-	auto result = QUrl(u"https://"_q + proxy.host);
-	result.setPath(u"/"_q);
-	auto query = QUrlQuery();
-	query.addQueryItem(u"bridge"_q, WebProxyBridgeCapability(proxy));
-	result.setQuery(query);
+	auto result = QUrl(WebProxyBridgeUrl(proxy));
 	result.setFragment(u"android="_q + nonce);
 	return result.toString(QUrl::FullyEncoded);
 }
 
-#ifndef NDEBUG
+#ifdef _DEBUG
 [[nodiscard]] QByteArray RestrictionsProbeScript() {
 	return R"JS((()=>{try{
 const probe=w=>typeof w.RTCPeerConnection==='undefined'&&typeof w.WebTransport==='undefined'&&typeof w.WebAssembly==='undefined';
@@ -76,7 +71,7 @@ try{ok=ok&&!!frame.contentWindow&&probe(frame.contentWindow)}finally{frame.remov
 window.external.invoke('d'+(ok?'1':'0'));
 }catch(error){window.external.invoke('d0')}})())JS";
 }
-#endif // !NDEBUG
+#endif // _DEBUG
 
 [[nodiscard]] QByteArray BridgeScript() {
 	return R"JS((()=>{
@@ -177,7 +172,7 @@ WebviewCarrier::WebviewCarrier(
 	_window->setMessageHandler([=](Webview::Message message) {
 		handleMessage(std::move(message.text), std::move(message.sourceUrl));
 	});
-	_window->setNavigationStartHandler([=](QString url, bool newWindow) {
+	_window->setNavigationPolicyHandler([=](QString url, bool newWindow) {
 		return !newWindow && validNavigation(url);
 	});
 	_window->setNavigationDoneHandler([=](bool success) {
@@ -211,7 +206,7 @@ void WebviewCarrier::close() {
 	_callbacks = Callbacks();
 	if (_window && _window->valid()) {
 		_window->setMessageHandler(Fn<void(Webview::Message)>());
-		_window->setNavigationStartHandler([](QString, bool) {
+		_window->setNavigationPolicyHandler([](QString, bool) {
 			return false;
 		});
 		_window->setNavigationDoneHandler(nullptr);
@@ -258,7 +253,7 @@ void WebviewCarrier::handleMessage(
 		}
 		probeRestrictions();
 		return;
-#ifndef NDEBUG
+#ifdef _DEBUG
 	case 'd':
 		if (data != "d1") {
 			LOG(("Web Proxy Error: "
@@ -266,7 +261,7 @@ void WebviewCarrier::handleMessage(
 				).arg(QString::fromUtf8(data)));
 		}
 		return;
-#endif // !NDEBUG
+#endif // _DEBUG
 	case 'f':
 		fail("bridge script failure");
 		return;
@@ -351,13 +346,13 @@ void WebviewCarrier::extendHandshake() {
 }
 
 void WebviewCarrier::probeRestrictions() {
-#ifndef NDEBUG
+#ifdef _DEBUG
 	if (_probed) {
 		return;
 	}
 	_probed = true;
 	_window->eval(RestrictionsProbeScript());
-#endif // !NDEBUG
+#endif // _DEBUG
 }
 
 void WebviewCarrier::handleBinary(QByteArray frame) {
@@ -400,7 +395,7 @@ bool WebviewCarrier::validSource(const std::string &sourceUrl) const {
 		|| url.host(QUrl::EncodeUnicode) != _proxy.host
 		|| url.port(443) != 443
 		|| !url.userInfo().isEmpty()
-		|| url.path() != u"/"_q
+		|| url.path() != WebProxyBridgePath(_proxy)
 		|| (!url.query().isEmpty()
 			&& url.query(QUrl::FullyEncoded)
 				!= expected.query(QUrl::FullyEncoded))) {

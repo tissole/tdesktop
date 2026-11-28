@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_scheduled_section.h"
 
 #include "history/view/controls/history_view_compose_controls.h"
+#include "history/view/history_view_chat_section.h"
 #include "history/view/history_view_empty_list_bubble.h"
 #include "history/view/history_view_top_bar_widget.h"
 #include "history/view/history_view_schedule_box.h"
@@ -35,10 +36,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/delete_messages_box.h"
 #include "boxes/send_files_box.h"
 #include "boxes/premium_limits_box.h"
+#include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "window/window_peer_menu.h"
 #include "base/call_delayed.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "core/application.h"
 #include "core/mime_type.h"
 #include "chat_helpers/tabbed_selector.h"
 #include "main/main_session.h"
@@ -55,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_peer_values.h"
 #include "data/data_premium_limits.h"
+#include "storage/storage_folder_archive.h"
 #include "storage/storage_media_prepare.h"
 #include "storage/storage_account.h"
 #include "storage/localimageloader.h"
@@ -131,6 +135,14 @@ object_ptr<Window::SectionWidget> ScheduledMemento::createWidget(
 	if (column == Window::Column::Third) {
 		return nullptr;
 	}
+	if (_forumTopic
+		&& (_forumTopic->dying() || _forumTopic->creating())) {
+		// WHY: a back navigation inside a dying topic's destruction must not
+		// rebuild it, and a topic being created is discarded, without
+		// destroyed(), by the chat this section replaces.
+		auto memento = ChatMemento(ChatViewId{ .history = _history });
+		return memento.createWidget(parent, controller, column, geometry);
+	}
 	auto result = object_ptr<ScheduledWidget>(
 		parent,
 		controller,
@@ -138,6 +150,10 @@ object_ptr<Window::SectionWidget> ScheduledMemento::createWidget(
 		_forumTopic);
 	result->setInternalState(geometry, this);
 	return result;
+}
+
+Data::ForumTopic *ScheduledMemento::topicForRemoveRequests() const {
+	return _forumTopic;
 }
 
 ScheduledWidget::ScheduledWidget(
@@ -189,7 +205,7 @@ ScheduledWidget::ScheduledWidget(
 	if (_forumTopic) {
 		_forumTopic->destroyed(
 		) | rpl::on_next([=] {
-			controller->showBackFromStack();
+			topicDestroyed();
 		}, lifetime());
 	}
 
@@ -272,6 +288,16 @@ ScheduledWidget::ScheduledWidget(
 }
 
 ScheduledWidget::~ScheduledWidget() = default;
+
+void ScheduledWidget::topicDestroyed() {
+	const auto window = &controller()->window();
+	const auto id = controller()->windowId();
+	if (id.chat() == _forumTopic) {
+		Core::App().closeWindow(window);
+		return;
+	}
+	showHistoryAfterThreadDestroyed(_history);
+}
 
 void ScheduledWidget::setupComposeControls() {
 	auto writeRestriction = _forumTopic
@@ -385,8 +411,12 @@ void ScheduledWidget::setupComposeControls() {
 	}, lifetime());
 
 	_composeControls->sendRequests(
-	) | rpl::on_next([=] {
-		send();
+	) | rpl::on_next([=](Api::SendOptions options) {
+		if (options.unformatted) {
+			send(options);
+		} else {
+			send();
+		}
 	}, lifetime());
 
 	_composeControls->sendVoiceRequests(
@@ -474,12 +504,14 @@ void ScheduledWidget::setupComposeControls() {
 		_composeControls->scrollKeyEvents(),
 		_inner->scrollKeyEvents()
 	) | rpl::on_next([=](not_null<QKeyEvent*> e) {
+		Tgw::ListScroll::Input(_inner.data());
 		_scroll->keyPressEvent(e);
 	}, lifetime());
 
 	_composeControls->editLastMessageRequests(
 	) | rpl::on_next([=](not_null<QKeyEvent*> e) {
 		if (!_inner->lastMessageEditRequestNotify()) {
+			Tgw::ListScroll::Input(_inner.data());
 			_scroll->keyPressEvent(e);
 		}
 	}, lifetime());
@@ -557,6 +589,25 @@ bool ScheduledWidget::confirmSendingFiles(
 	const auto premium = controller()->session().user()->isPremium();
 
 	if (const auto urls = Core::ReadMimeUrls(data); !urls.empty()) {
+		const auto folder = Storage::SingleFolderPath(urls);
+		if (!folder.isEmpty()) {
+			if (overrideSendImagesAsPhotos == false
+				&& !_composeControls->isEditingMessage()) {
+				const auto files = Storage::FolderFilesForSending(folder);
+				if (!files.isEmpty()) {
+					auto list = Storage::PrepareMediaList(
+						files,
+						st::sendMediaPreviewSize,
+						premium);
+					confirmSendingFiles(std::move(list), QString());
+				}
+			} else {
+				auto list = Ui::PreparedList();
+				list.files.push_back(Storage::PrepareFolderArchive(folder));
+				confirmSendingFiles(std::move(list), QString());
+			}
+			return true;
+		}
 		auto list = Storage::PrepareMediaList(
 			urls,
 			st::sendMediaPreviewSize,
@@ -749,7 +800,9 @@ void ScheduledWidget::send(Api::SendOptions options) {
 	const auto webPageDraft = _composeControls->webPageDraft();
 
 	auto message = Api::MessageToSend(prepareSendAction(options));
-	message.textWithTags = _composeControls->getTextWithAppliedMarkdown();
+	message.textWithTags = options.unformatted
+		? _composeControls->getTextWithTags()
+		: _composeControls->getTextWithAppliedMarkdown();
 	message.webPage = webPageDraft;
 
 	session().api().sendMessage(std::move(message));
@@ -795,8 +848,12 @@ void ScheduledWidget::edit(
 	if (*saveEditMsgRequestId) {
 		return;
 	}
+	if (options.unformatted && controller()->isLayerShown()) {
+		return;
+	}
 	const auto webpage = _composeControls->webPageDraft();
-	const auto sending = _composeControls->prepareTextForEditMsg();
+	const auto sending = _composeControls->prepareTextForEditMsg(
+		options.unformatted);
 
 	const auto hasMediaWithCaption = item
 		&& item->media()
@@ -1567,9 +1624,16 @@ bool ScheduledWidget::showMessage(
 		}
 		return nullptr;
 	}();
-	showAtPosition(
-		message->position(),
-		originItem ? originItem->fullId() : FullMsgId());
+	const auto position = message->position();
+	const auto originId = originItem ? originItem->fullId() : FullMsgId();
+	if (params.highlight.richQuote) {
+		_inner->showAtPosition(
+			position,
+			params,
+			_cornerButtons.doneJumpFrom(position.fullId, originId));
+	} else {
+		showAtPosition(position, originId);
+	}
 	return true;
 }
 
@@ -1726,7 +1790,9 @@ void ScheduledWidget::setupDragArea() {
 		this,
 		[=](auto d) { return _history && !_composeControls->isRecording(); },
 		nullptr,
-		[=] { updateControlsGeometry(); });
+		[=] { updateControlsGeometry(); },
+		nullptr,
+		[=] { return _composeControls->isEditingMessage(); });
 
 	const auto droppedCallback = [=](bool overrideSendImagesAsPhotos) {
 		return [=](const QMimeData *data) {
@@ -1736,6 +1802,15 @@ void ScheduledWidget::setupDragArea() {
 	};
 	areas.document->setDroppedCallback(droppedCallback(false));
 	areas.photo->setDroppedCallback(droppedCallback(true));
+	areas.photo->setArchiveDroppedCallback([=](const QMimeData *data) {
+		const auto urls = Core::ReadMimeUrls(data);
+		if (!urls.isEmpty()) {
+			auto list = Ui::PreparedList();
+			list.files.push_back(Storage::PrepareFilesArchive(urls));
+			confirmSendingFiles(std::move(list), QString());
+		}
+		Window::ActivateWindow(controller());
+	});
 }
 
 bool ShowScheduledVideoPublished(

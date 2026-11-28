@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/global_media/info_global_media_widget.h"
 
+#include "info/downloads/info_downloads_widget.h"
 #include "info/global_media/info_global_media_inner_widget.h"
 #include "info/info_controller.h"
 #include "info/info_memento.h"

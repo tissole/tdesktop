@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Ui {
 struct PreparedFileInformation;
+struct PreparedFileArchive;
 } // namespace Ui
 
 namespace Media::Encode {
@@ -25,6 +26,10 @@ struct VideoSource;
 namespace Main {
 class Session;
 } // namespace Main
+
+namespace Storage {
+struct ArchiveEntries;
+} // namespace Storage
 
 struct FilePrepareResult;
 
@@ -242,7 +247,7 @@ struct FilePrepareResult {
 	uint64 id = 0;
 	uint64 fileId = 0; // explicit file_id for saveFilePart (0 = use id/thumbId)
 	FileLoadTo to;
-	std::shared_ptr<SendingAlbum> album;
+	std::weak_ptr<SendingAlbum> album;
 	std::shared_ptr<UploadBatch> batch;
 	SendMediaType type = SendMediaType::File;
 	QString filepath;
@@ -275,6 +280,8 @@ struct FilePrepareResult {
 	std::shared_ptr<Media::Encode::VideoSource> videoSource;
 	crl::time videoCoverOffset = 0;
 	std::shared_ptr<Media::Encode::Job> animationJob;
+	std::shared_ptr<Ui::PreparedFileArchive> archive;
+	std::shared_ptr<Storage::ArchiveEntries> archiveEntries;
 	QString transcodedTempPath;
 
 	std::vector<MTPInputDocument> attachedStickers;
@@ -300,6 +307,9 @@ public:
 		const QString &filepath,
 		const QByteArray &content,
 		const QString &filemime);
+	[[nodiscard]] static bool IsVideoFile(
+		const QString &filepath,
+		const QString &filemime);
 	static bool FillImageInformation(
 		QImage &&image,
 		bool animated,
@@ -323,6 +333,8 @@ public:
 		bool forceFile = false;
 		bool sendLargePhotos = false;
 		std::shared_ptr<Media::Encode::Job> animationJob;
+		bool animationAsGif = true;
+		std::shared_ptr<Ui::PreparedFileArchive> archive;
 		uint64 idOverride = 0;
 		QString displayName;
 	};
@@ -402,6 +414,8 @@ private:
 	bool _forceFile = false;
 	bool _sendLargePhotos = false;
 	std::shared_ptr<Media::Encode::Job> _animationJob;
+	bool _animationAsGif = true;
+	std::shared_ptr<Ui::PreparedFileArchive> _archive;
 
 	std::shared_ptr<FilePrepareResult> _result;
 

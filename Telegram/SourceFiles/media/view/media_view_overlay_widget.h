@@ -587,6 +587,7 @@ private:
 	void validatePhotoImage(Image *image, bool blurred);
 	void validatePhotoCurrentImage();
 	void tryStartTextRecognition();
+	void refreshRecognitionResult();
 
 	[[nodiscard]] bool hasCopyMediaRestriction(
 		bool skipPremiumCheck = false) const;
@@ -637,6 +638,7 @@ private:
 	const not_null<QWidget*> _widget;
 	QRect _normalGeometry;
 	bool _wasWindowedMode = false;
+	bool _restoreFromSystemNormal = false;
 	bool _fullscreenInited = false;
 	bool _normalGeometryInited = false;
 	bool _fullscreen = true;
@@ -856,7 +858,8 @@ private:
 	std::unique_ptr<Ui::ImportantTooltip> _ttlTooltip;
 	FullMsgId _ttlBadgeItem;
 	TimeId _ttlBadgeDestroyAt = 0;
-	bool _ttlDeferredClose = false;
+	std::optional<uint64> _ttlDeferredClose;
+	uint64 _displayGeneration = 0;
 
 	QString _chapterText;
 	QRect _chapterRect;

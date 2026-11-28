@@ -191,8 +191,6 @@ constexpr auto kLogEntryPreviewLines = 2;
 		? tr::lng_view_button_voice_chat_channel(tr::now)
 		: (type == WebPageType::ConferenceCall)
 		? tr::lng_view_button_call(tr::now)
-		: (type == WebPageType::Bot)
-		? tr::lng_view_button_bot(tr::now)
 		: (type == WebPageType::User)
 		? tr::lng_view_button_user(tr::now)
 		: (type == WebPageType::BotApp)
@@ -239,7 +237,6 @@ constexpr auto kLogEntryPreviewLines = 2;
 		|| (type == WebPageType::ChannelBoost)
 		|| (type == WebPageType::ChannelWithRequest)
 		|| (type == WebPageType::Giftcode)
-		// || (type == WebPageType::Bot)
 		|| (type == WebPageType::User)
 		|| (type == WebPageType::VoiceChat)
 		|| (type == WebPageType::Livestream)
@@ -415,18 +412,21 @@ QSize WebPage::countOptimalSize() {
 		|| (sponsored && !sponsored->hasMedia && _data->photo));
 
 	// Detect _openButtonWidth before counting paddings.
+	const auto mediaEditor = (_parent->context() == Context::MediaEditor);
 	_openButton = Ui::Text::String();
-	if ((_data->iv != nullptr || _data->siteName == "Ad") && HasButton(_data)) {
+	if ((!mediaEditor || _data->siteName == "Ad") && HasButton(_data)) {
 		const auto context = Core::TextContext({
 			.session = &_data->session(),
 			.customEmojiLoopLimit = 1,
-		});
+			});
 		_openButton.setMarkedText(
 			st::semiboldTextStyle,
 			PageToPhrase(_data),
 			kMarkupTextOptions,
 			context);
-	} else if (sponsored && !sponsored->buttonText.isEmpty()) {
+	} else if (!mediaEditor
+		&& sponsored
+		&& !sponsored->buttonText.isEmpty()) {
 		auto phrase = TextWithEntities{ tr::upper(sponsored->buttonText) };
 		if (!sponsored->isLinkInternal) {
 			phrase.append(st::historyExternalLinkIcon);
@@ -471,22 +471,22 @@ QSize WebPage::countOptimalSize() {
 				// to request users confirmation on non-first app opening.
 				return false;
 			}
-			const auto simplify = [](const QString &url) {
+			const auto simplify = [](const QString& url) {
 				auto result = url.toLower();
 				if (result.endsWith('/')) {
 					result.chop(1);
 				}
 				const auto prefixes = { u"http://"_q, u"https://"_q };
-				for (const auto &prefix : prefixes) {
+				for (const auto& prefix : prefixes) {
 					if (result.startsWith(prefix)) {
 						result = result.mid(prefix.size());
 						break;
 					}
 				}
 				return result;
-			};
+				};
 			const auto simplified = simplify(_data->url);
-			for (const auto &entity : original.entities) {
+			for (const auto& entity : original.entities) {
 				if (entity.type() != EntityType::Url) {
 					continue;
 				}
@@ -498,7 +498,7 @@ QSize WebPage::countOptimalSize() {
 				}
 			}
 			return true;
-		}();
+			}();
 		if (sponsored) {
 			_openl = SponsoredLink(_data->url, sponsored->isLinkInternal);
 			if (sponsored->canReport) {
@@ -535,7 +535,7 @@ QSize WebPage::countOptimalSize() {
 				_data->photo,
 				crl::guard(this, [=](FullMsgId id) {
 					_parent->delegate()->elementOpenPhoto(_data->photo, id);
-				}),
+					}),
 				contextId);
 		} else if (_data->document) {
 			_previewLink = std::make_shared<LambdaClickHandler>(
@@ -544,7 +544,7 @@ QSize WebPage::countOptimalSize() {
 						_data->document,
 						contextId,
 						/* showInMediaView */ true);
-				}));
+					}));
 		}
 	}
 
@@ -575,13 +575,13 @@ QSize WebPage::countOptimalSize() {
 				_parent,
 				nullptr,
 				_data->uniqueGift),
-				MediaGenericDescriptor{
-					.maxWidth = st::msgServiceGiftPreview,
-					.paintBgFactory = [=] {
-						return UniqueGiftBg(_parent, _data->uniqueGift);
-					},
-					.expandCurrentWidth = true,
-				});
+			MediaGenericDescriptor{
+				.maxWidth = st::msgServiceGiftPreview,
+				.paintBgFactory = [=] {
+					return UniqueGiftBg(_parent, _data->uniqueGift);
+				},
+				.expandCurrentWidth = true,
+			});
 	} else if (!_attach && _data->auction) {
 		const auto &gift = _data->auction->auctionGift;
 		const auto backdrop = gift->background
@@ -637,7 +637,7 @@ QSize WebPage::countOptimalSize() {
 					: Type::Telegram),
 			},
 			.repaint = [=] { _parent->customEmojiRepaint(); },
-		});
+			});
 		_description.setMarkedText(
 			st::webPageDescriptionStyle,
 			text,
@@ -690,7 +690,7 @@ QSize WebPage::countOptimalSize() {
 	const auto articleMinHeight = siteNameHeight
 		+ titleMinHeight
 		+ descriptionMinHeight;
-	const auto articlePhotoMaxWidth = _asArticle
+	const auto articlePhotoMaxWidth = asArticle()
 		? (st::webPagePhotoDelta
 			+ std::max(
 				ArticleThumbWidth(_data->photo, articleMinHeight),
@@ -725,8 +725,8 @@ QSize WebPage::countOptimalSize() {
 	}
 	if (_attach) {
 		const auto attachAtTop = (_siteName.isEmpty()
-				&& _title.isEmpty()
-				&& _description.isEmpty())
+			&& _title.isEmpty()
+			&& _description.isEmpty())
 			|| (sponsored && sponsored->hasMedia);
 		if (!attachAtTop) {
 			minHeight += st::mediaInBubbleSkip;
@@ -739,7 +739,9 @@ QSize WebPage::countOptimalSize() {
 		accumulate_max(maxWidth, maxMediaWidth);
 		minHeight += _attach->minHeight() - rect::m::sum::v(bubble);
 	}
-	if (_data->type == WebPageType::Video && _data->duration) {
+	if (_data->type == WebPageType::Video
+		&& _data->duration
+		&& !mediaEditor) {
 		_duration = Ui::FormatDurationText(_data->duration);
 		_durationWidth = st::msgDateFont->width(_duration);
 	}
@@ -1053,7 +1055,9 @@ void WebPage::draw(Painter &p, const PaintContext &context) const {
 				*backgroundEmojiCache,
 				backgroundEmojiData->firstGiftFrame);
 		}
-	} else if (factcheck && factcheck->expandable) {
+	} else if (factcheck
+		&& factcheck->expandable
+		&& (_parent->context() != Context::MediaEditor)) {
 		const auto &icon = factcheck->expanded ? _st.collapse : _st.expand;
 		const auto &position = factcheck->expanded
 			? _st.collapsePosition
@@ -1100,7 +1104,7 @@ void WebPage::draw(Painter &p, const PaintContext &context) const {
 		ensurePhotoMediaCreated();
 
 		auto pix = QPixmap();
-		const auto pw = qMax(_pixw, lineHeight);
+		const auto pw = std::max(_pixw, lineHeight);
 		const auto ph = _pixh;
 		auto pixw = _pixw;
 		auto pixh = ArticleThumbHeight(_photoMedia.get(), _pixw);
@@ -1337,7 +1341,8 @@ void WebPage::draw(Painter &p, const PaintContext &context) const {
 			&& _collage.empty()
 			&& _data->photo
 			&& !_data->document) {
-			if (_attach->isReadyForOpen()) {
+			if (_attach->isReadyForOpen()
+				&& (_parent->context() != Context::MediaEditor)) {
 				if (_data->siteName == u"YouTube"_q) {
 					st->youtubeIcon().paint(
 						p,
@@ -1483,7 +1488,9 @@ WebPage::FactcheckData *WebPage::factcheckData() const {
 }
 
 WebPage::HintData *WebPage::hintData() const {
-	if (const auto sponsored = sponsoredData()) {
+	if (_parent->context() == Context::MediaEditor) {
+		return nullptr;
+	} else if (const auto sponsored = sponsoredData()) {
 		return sponsored->hint.link ? &sponsored->hint : nullptr;
 	} else if (const auto factcheck = factcheckData()) {
 		return factcheck->hint.link ? &factcheck->hint : nullptr;
@@ -1720,7 +1727,7 @@ TextState WebPage::textState(QPoint point, StateRequest request) const {
 	} else if (sponsored && outer.contains(point)) {
 		result.link = sponsored->link;
 	}
-	if (_data->iv) {
+	if (!result.link && outer.contains(point)) {
 		result.link = _openl;
 	}
 	if (const auto hint = hintData()) {
@@ -1885,7 +1892,9 @@ bool WebPage::toggleSelectionByHandlerClick(const ClickHandlerPtr &p) const {
 	return _attach && _attach->toggleSelectionByHandlerClick(p);
 }
 
-bool WebPage::allowTextSelectionByHandler(const ClickHandlerPtr &p) const {
+bool WebPage::allowTextSelectionByHandler(
+		const ClickHandlerPtr &p,
+		bool fromTouch) const {
 	return (p == _openl);
 }
 

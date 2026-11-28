@@ -25,7 +25,6 @@ class SavedStarGiftId;
 } // namespace Data
 
 namespace Info::Profile {
-class BadgeTooltip;
 class TopicIconView;
 } // namespace Info::Profile
 
@@ -55,11 +54,10 @@ struct InfoPeerBadge;
 struct FlatLabel;
 } //namespace style
 
-class QGraphicsOpacityEffect;
-
 namespace Ui {
 class AnimatedString;
 class FlatLabel;
+class GlareTooltip;
 class IconButton;
 class InputField;
 class LabelWithNumbers;
@@ -88,6 +86,7 @@ struct MenuCallback;
 namespace Info::Profile {
 
 class Badge;
+class PillsRow;
 class StatusLabel;
 class TopBarActionButton;
 
@@ -111,6 +110,7 @@ public:
 		rpl::producer<bool> backToggles;
 		rpl::producer<> showFinished;
 		rpl::producer<TextWithEntities> customStatus;
+		Fn<void()> showSavedMusic;
 	};
 
 	struct AnimatedPatternPoint {
@@ -148,7 +148,7 @@ public:
 		not_null<Window::SessionController*> controller,
 		Wrap wrap);
 
-	rpl::producer<std::optional<QColor>> edgeColor() const;
+	rpl::producer<int> desiredHeightValue() const override;
 
 protected:
 	void resizeEvent(QResizeEvent *e) override;
@@ -162,6 +162,7 @@ private:
 		const QBrush &brush) const;
 	void paintEdges(QPainter &p, const QRect &clip) const;
 	void updateLabelsPosition();
+	[[nodiscard]] float64 progressForHeight(int height) const;
 	[[nodiscard]] int titleMostLeft() const;
 	[[nodiscard]] int statusMostLeft() const;
 	[[nodiscard]] QRect userpicGeometry() const;
@@ -180,6 +181,10 @@ private:
 	void setupBirthdayEffect();
 	void startUploadOverlay();
 	void setupActions(not_null<Window::SessionController*> controller);
+	void setupPills(
+		not_null<Window::SessionController*> controller,
+		Fn<void()> showSavedMusic);
+	void applyPillsReserve(int reserve);
 	void searchInCommunity(not_null<Window::SessionController*> controller);
 	void finalizeActions(
 		const std::vector<not_null<TopBarActionButton*>> &buttons);
@@ -269,9 +274,11 @@ private:
 
 	const bool _hasActions;
 	const int _minForProgress;
+	std::unique_ptr<PillsRow> _pills;
+	rpl::variable<int> _pillsReserve = 0;
 
-	std::unique_ptr<BadgeTooltip> _badgeTooltip;
-	std::vector<std::unique_ptr<BadgeTooltip>> _badgeOldTooltips;
+	std::unique_ptr<Ui::GlareTooltip> _badgeTooltip;
+	std::vector<std::unique_ptr<Ui::GlareTooltip>> _badgeOldTooltips;
 	uint64 _badgeCollectibleId = 0;
 
 	object_ptr<Ui::MarqueeLabel> _title;
@@ -313,7 +320,6 @@ private:
 	object_ptr<Ui::FadeWrap<Ui::RoundButton>> _showLastSeen = { nullptr };
 	object_ptr<Ui::RoundButton> _forumButton = { nullptr };
 	object_ptr<Ui::FlatLabel> _id;
-	QGraphicsOpacityEffect *_idOpacity = nullptr;
 	object_ptr<Ui::FlatLabel> _dc;
 	QString _dcText;
 

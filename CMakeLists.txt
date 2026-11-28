@@ -45,6 +45,7 @@ include(cmake/validate_d3d_compiler.cmake)
 include(cmake/target_prepare_qrc.cmake)
 
 include(cmake/options.cmake)
+
 include(cmake/external/qt/package.cmake)
 if (WIN32 AND NOT DESKTOP_APP_USE_PACKAGED)
     # Local zlib uses different file names than upstream expects.

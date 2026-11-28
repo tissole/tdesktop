@@ -234,9 +234,15 @@ private:
 		DcIndexFull,
 	};
 
+	struct PrepareQueue {
+		std::deque<FullMsgId> list;
+		bool running = false;
+	};
+
 	void maybeSend();
 	void startTranscode(FullMsgId itemId);
 	void maybeStartTranscode();
+	void maybeStartTranscode(PrepareQueue &queue);
 	void runTranscode(FullMsgId itemId);
 	void updatePrepareProgress(FullMsgId itemId, float64 progress);
 	void finishTranscode(
@@ -319,8 +325,9 @@ private:
 	base::flat_map<FullMsgId, FinishedUpload> _awaitingFinishedUploads;
 	int _jobId = 0;
 	rpl::event_stream<> _jobCounterChanged;
-	std::deque<FullMsgId> _transcodeQueue;
-	bool _transcodeRunning = false;
+
+	PrepareQueue _transcodeQueue;
+	PrepareQueue _archiveQueue;
 
 	base::flat_map<mtpRequestId, Request> _requests;
 	std::vector<int> _sentPerDcIndex;

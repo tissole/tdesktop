@@ -35,14 +35,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/sections/settings_main.h"
+#include "settings/sections/settings_premium_common.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
 #include "settings/settings_common_session.h"
 #include "settings/settings_credits_graphics.h"
 #include "statistics/widgets/chart_header_widget.h"
 #include "ui/boxes/boost_box.h"
-#include "ui/controls/swipe_handler.h"
-#include "ui/controls/swipe_handler_data.h"
 #include "ui/effects/animation_value_f.h"
 #include "ui/effects/credits_graphics.h"
 #include "ui/effects/premium_graphics.h"
@@ -119,7 +118,6 @@ public:
 
 private:
 	void setupContent();
-	void setupSwipeBack();
 	void setupHistory(not_null<Ui::VerticalLayout*> container);
 	void setupSubscriptions(not_null<Ui::VerticalLayout*> container);
 
@@ -158,13 +156,13 @@ Credits::Credits(
 , _creditsType(type)
 , _star(Ui::GenerateStars(st::creditsTopupButton.height, 1))
 , _balanceStar((_creditsType == CreditsType::Ton)
-		? Ui::Earn::IconCurrencyColored(
+		? Ui::Earn::IconCurrencyTwoTone(
 			st::tonFieldIconSize,
 			st::currencyFg->c)
 		: Ui::GenerateStars(st::creditsBalanceStarHeight, 1)) {
 	controller->session().giftBoxStickersPacks().tonLoad();
 	setupContent();
-	setupSwipeBack();
+	SetupSectionSwipeBack(this, &_showBack);
 
 	controller->session().premiumPossibleValue(
 	) | rpl::on_next([=](bool premiumPossible) {
@@ -282,6 +280,8 @@ void Credits::setupHistory(not_null<Ui::VerticalLayout*> container) {
 
 	Ui::AddSkip(content, st::lineWidth * 6);
 
+	const auto currency = (_creditsType == CreditsType::Ton);
+
 	const auto fill = [=](
 			const Data::CreditsStatusSlice &fullSlice,
 			const Data::CreditsStatusSlice &inSlice,
@@ -381,7 +381,9 @@ void Credits::setupHistory(not_null<Ui::VerticalLayout*> container) {
 			entryClicked,
 			self,
 			true,
-			true);
+			true,
+			false,
+			currency);
 		Info::Statistics::AddCreditsHistoryList(
 			window->uiShow(),
 			inSlice,
@@ -389,7 +391,9 @@ void Credits::setupHistory(not_null<Ui::VerticalLayout*> container) {
 			entryClicked,
 			self,
 			true,
-			false);
+			false,
+			false,
+			currency);
 		Info::Statistics::AddCreditsHistoryList(
 			window->uiShow(),
 			outSlice,
@@ -397,7 +401,9 @@ void Credits::setupHistory(not_null<Ui::VerticalLayout*> container) {
 			std::move(entryClicked),
 			self,
 			false,
-			true);
+			true,
+			false,
+			currency);
 
 		Ui::AddSkip(inner);
 		Ui::AddSkip(inner);
@@ -409,10 +415,21 @@ void Credits::setupHistory(not_null<Ui::VerticalLayout*> container) {
 	{
 		using Api = Api::CreditsHistory;
 		constexpr auto kFirstPageLimit = 20;
-		const auto c = (_creditsType == CreditsType::Ton);
-		const auto apiFull = apiLifetime->make_state<Api>(self, true, true, c);
-		const auto apiIn = apiLifetime->make_state<Api>(self, true, false, c);
-		const auto apiOut = apiLifetime->make_state<Api>(self, false, true, c);
+		const auto apiFull = apiLifetime->make_state<Api>(
+			self,
+			true,
+			true,
+			currency);
+		const auto apiIn = apiLifetime->make_state<Api>(
+			self,
+			true,
+			false,
+			currency);
+		const auto apiOut = apiLifetime->make_state<Api>(
+			self,
+			false,
+			true,
+			currency);
 		apiFull->request({}, [=](Data::CreditsStatusSlice fullSlice) {
 			apiIn->request({}, [=](Data::CreditsStatusSlice inSlice) {
 				apiOut->request({}, [=](Data::CreditsStatusSlice outSlice) {
@@ -422,46 +439,6 @@ void Credits::setupHistory(not_null<Ui::VerticalLayout*> container) {
 			}, kFirstPageLimit);
 		}, kFirstPageLimit);
 	}
-}
-
-void Credits::setupSwipeBack() {
-	using namespace Ui::Controls;
-
-	auto swipeBackData = lifetime().make_state<SwipeBackResult>();
-
-	auto update = [=](SwipeContextData data) {
-		if (data.translation > 0) {
-			if (!swipeBackData->callback) {
-				(*swipeBackData) = SetupSwipeBack(
-					this,
-					[]() -> std::pair<QColor, QColor> {
-						return {
-							st::historyForwardChooseBg->c,
-							st::historyForwardChooseFg->c,
-						};
-					});
-			}
-			swipeBackData->callback(data);
-			return;
-		} else if (swipeBackData->lifetime) {
-			(*swipeBackData) = {};
-		}
-	};
-
-	auto init = [=](Ui::Controls::SwipeHandlerInitData data) {
-		return (data.direction == Qt::RightToLeft)
-			? DefaultSwipeBackHandlerFinishData([=] {
-				_showBack.fire({});
-			})
-			: SwipeHandlerFinishData();
-	};
-
-	SetupSwipeHandler({
-		.widget = this,
-		.scroll = v::null,
-		.update = std::move(update),
-		.init = std::move(init),
-	});
 }
 
 void Credits::setupContent() {
@@ -522,8 +499,13 @@ void Credits::setupContent() {
 						tr::marked)));
 		const auto show = controller()->uiShow();
 		if (isCurrency) {
-			const auto url = tr::lng_suggest_low_ton_fragment_url(tr::now);
-			button->setClickedCallback([=] { UrlClickHandler::Open(url); });
+			button->setClickedCallback([=] {
+				HiddenUrlClickHandler::OpenTranslated(
+					tr::lng_suggest_low_ton_fragment_url,
+					QVariant::fromValue(ClickHandlerContext{
+						.show = show,
+					}));
+			});
 		} else {
 			const auto paid = [parent = QPointer<QWidget>(_parent)] {
 				if (parent) {
@@ -554,7 +536,7 @@ void Credits::setupContent() {
 				isCurrency
 					? std::make_unique<Ui::CustomEmoji::Internal>(
 						u"currency_icon:%1"_q.arg(height),
-						Ui::Earn::IconCurrencyColored(
+						Ui::Earn::IconCurrencyTwoTone(
 							st::tonFieldIconSize,
 							st::currencyFg->c))
 					: Ui::MakeCreditsIconEmoji(height, 1),
@@ -681,6 +663,11 @@ base::weak_qptr<Ui::RpWidget> Credits::createPinnedToTop(
 				.use3dDiamond = isCurrency,
 				.gradientStops = Ui::Premium::CreditsIconGradientStops(),
 				.showFinished = _showFinished.events(),
+				.lottie = isCurrency ? u"gram"_q : QString(),
+				.lottieSize = (isCurrency
+					? st::creditsCurrencyCoverLottieSize
+					: QSize()),
+				.lottieTop = isCurrency ? st::creditsCurrencyCoverLottieTop : 0,
 			});
 	}();
 	controller()->boxShownValue(

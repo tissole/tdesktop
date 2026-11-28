@@ -24,6 +24,10 @@ class PhotoMedia;
 } // namespace Data
 
 namespace Media {
+struct VideoQuality;
+} // namespace Media
+
+namespace Media {
 namespace View {
 class PlaybackProgress;
 } // namespace View
@@ -129,7 +133,11 @@ public:
 	bool enforceBubbleWidth() const override;
 	int bubbleWidthLimit() const override;
 
-	[[nodiscard]] static bool CanPlayInline(not_null<DocumentData*> document);
+	[[nodiscard]] static DocumentData *ChooseInlineQuality(
+		not_null<DocumentData*> document,
+		HistoryItem *context,
+		int maxArea,
+		::Media::VideoQuality request);
 
 private:
 	enum class Action : uchar {
@@ -159,7 +167,6 @@ private:
 	[[nodiscard]] bool autoplayEligible(bool fullFeatured) const;
 	[[nodiscard]] bool autoplayUnderCursor() const;
 	[[nodiscard]] bool underCursor(bool fullFeatured) const;
-	[[nodiscard]] int maxInlineArea() const;
 	[[nodiscard]] bool canPlayInline() const;
 	[[nodiscard]] float64 revealedProgress() const;
 
@@ -287,6 +294,7 @@ private:
 	mutable bool _purchasedPriceTag : 1 = false;
 	mutable bool _seeking : 1 = false;
 	mutable bool _smallGroupPart : 1 = false;
+	bool _inlineOverCap : 1 = false;
 	const bool _sensitiveSpoiler : 1 = false;
 	const bool _ttlCover : 1 = false;
 	const bool _hasVideoCover : 1 = false;

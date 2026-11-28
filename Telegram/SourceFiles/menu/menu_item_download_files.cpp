@@ -7,7 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "menu/menu_item_download_files.h"
 
-#include "base/base_file_utilities.h"
+#include "base/flat_set.h"
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -50,19 +50,21 @@ namespace {
 using Documents = std::vector<std::pair<not_null<DocumentData*>, FullMsgId>>;
 using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 
-[[nodiscard]] bool Added(
+[[nodiscard]] bool Collected(
 		HistoryItem *item,
 		Documents &documents,
 		Photos &photos) {
-	if (item && !item->forbidsForward()) {
-		if (const auto media = item->media()) {
-			if (const auto photo = media->photo()) {
-				photos.emplace_back(photo, item->fullId());
-				return true;
-			} else if (const auto document = media->document()) {
-				documents.emplace_back(document, item->fullId());
-				return true;
-			}
+	if (!item) {
+		return false;
+	} else if (item->forbidsSaving()) {
+		return true;
+	} else if (const auto media = item->media()) {
+		if (const auto photo = media->photo()) {
+			photos.emplace_back(photo, item->fullId());
+			return true;
+		} else if (const auto document = media->document()) {
+			documents.emplace_back(document, item->fullId());
+			return true;
 		}
 	}
 	return false;
@@ -364,7 +366,18 @@ void AddAction(
 			}
 		}
 		const auto batchId = (batch && batch->total > 1) ? batch->id : 0;
+		const auto nameKey = [](const QString &path) {
+			return QFileInfo(path).fileName().normalized(
+				QString::NormalizationForm_C).toCaseFolded();
+		};
+		const auto directory = QDir(folderPath);
+		auto usedNames = base::flat_set<QString>();
+		auto savedDocuments = base::flat_set<not_null<DocumentData*>>();
 		for (const auto &[document, origin] : documents) {
+			if (!savedDocuments.emplace(document).second) {
+				batch->addDuplicate();
+				continue;
+			}
 			if (folderPath.isEmpty()) {
 				DocumentSaveClickHandler::SaveAndTrack(origin, document, DocumentSaveClickHandler::Mode::ToCacheOrFile, nullptr, batch);
 				continue;
@@ -372,6 +385,31 @@ void AddAction(
 			if (batch) {
 				batch->sessionId = document->session().uniqueId();
 			}
+			auto path = DocumentFileNameForSave(
+				document,
+				false,
+				QString(),
+				directory);
+			if (path.isEmpty()) {
+				batch->addFailed();
+				continue;
+			}
+			if (usedNames.contains(nameKey(path))) {
+				const auto info = QFileInfo(path);
+				const auto suffix = info.suffix();
+				const auto extension = suffix.isEmpty()
+					? QString()
+					: ('.' + suffix);
+				const auto prefix = path.chopped(extension.size());
+				for (auto i = 2;; ++i) {
+					path = prefix + u" (%1)"_q.arg(i) + extension;
+					if (!usedNames.contains(nameKey(path))
+						&& !QFileInfo::exists(path)) {
+						break;
+					}
+				}
+			}
+			usedNames.emplace(nameKey(path));
 			auto &manager = Core::App().downloadManager();
 			manager.checkDuplicate(
 				&document->session(),
@@ -382,21 +420,19 @@ void AddAction(
 						batch->addDuplicate();
 						return;
 					}
-					const auto name = base::FileNameFromUserString(
-						document->filename());
 					if (batchId
 						&& Core::App().downloadManager().ensureDedupDb().containsDlTmpDocId(
 							document->session().uniqueId(),
 							batchId,
 							document->id,
 							false)) {
-						batch->displayName = QFileInfo(folderPath + name).fileName();
+						batch->displayName = QFileInfo(path).fileName();
 						batch->addDuplicate();
 						return;
 					}
 					document->save(
 						origin,
-						folderPath + name,
+						path,
 						LoadFromCloudOrLocal,
 						false,
 						true);
@@ -424,7 +460,7 @@ void AddAction(
 						}
 						if (!path.isEmpty()) {
 							if (batch) {
-								batch->displayName = QFileInfo(folderPath + name).fileName();
+								batch->displayName = QFileInfo(path).fileName();
 							}
 							if (const auto item = doc->owner().message(origin)) {
 								Core::App().downloadManager().noteUntrackedSave(
@@ -506,9 +542,12 @@ void AddDownloadFilesAction(
 		const auto &id = selectedItem.msgId;
 		const auto item = window->session().data().message(id);
 
-		if (!Added(item, docs, photos)) {
+		if (!Collected(item, docs, photos)) {
 			return;
 		}
+	}
+	if (docs.empty() && photos.empty()) {
+		return;
 	}
 	const auto done = [weak = base::make_weak(list)] {
 		if (const auto strong = weak.get()) {
@@ -529,9 +568,12 @@ void AddDownloadFilesAction(
 	auto docs = Documents();
 	auto photos = Photos();
 	for (const auto &item : items) {
-		if (!Added(item, docs, photos)) {
+		if (!Collected(item, docs, photos)) {
 			return;
 		}
+	}
+	if (docs.empty() && photos.empty()) {
+		return;
 	}
 	const auto done = [weak = base::make_weak(list)] {
 		if (const auto strong = weak.get()) {

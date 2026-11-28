@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "storage/file_upload.h"
 #include "data/data_download_manager.h"
+#include "tgw/tgw_storage.h"
 
 namespace Main {
 namespace {
@@ -561,6 +562,7 @@ void Account::loggedOut() {
 		Core::App().downloadManager().pauseAll();
 	}
 	destroySession(DestroyReason::LoggedOut);
+	Tgw::EraseStorage(this);
 	local().reset();
 	cSetOtherOnline(0);
 }

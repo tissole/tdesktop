@@ -471,6 +471,7 @@ void PaintRow(
 		? st::dialogsBgOver
 		: context.currentBg;
 	auto swipeTranslation = 0.;
+	auto swipeMirrored = false;
 	if (history
 		&& context.quickActionContext
 		&& !context.quickActionContext->ripple
@@ -478,9 +479,10 @@ void PaintRow(
 			== context.quickActionContext->data.msgBareId)) {
 		swipeTranslation = context.quickActionContext->data.exactTranslation
 			* -2;
+		swipeMirrored = !context.quickActionContext->data.inverted;
 	}
 	if (swipeTranslation) {
-		p.translate(-swipeTranslation, 0);
+		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
 	p.fillRect(geometry, bg);
 	if (!(flags & Flag::TopicJumpRipple)) {
@@ -1013,17 +1015,16 @@ void PaintRow(
 		}
 	}
 	if (swipeTranslation) {
-		p.translate(swipeTranslation, 0);
+		p.translate(swipeMirrored ? -swipeTranslation : swipeTranslation, 0);
 		const auto swipeActionRect = QRectF(
-			rect::right(geometry) - swipeTranslation,
+			swipeMirrored
+				? geometry.x()
+				: (rect::right(geometry) - swipeTranslation),
 			geometry.y(),
 			swipeTranslation,
 			geometry.height());
 		p.setClipRect(swipeActionRect);
-		const auto labelType = ResolveQuickDialogLabel(
-			history,
-			context.quickActionContext->action,
-			context.filter);
+		const auto labelType = context.quickActionContext->label;
 		p.fillRect(swipeActionRect, ResolveQuickActionBg(labelType));
 		if (context.quickActionContext->data.reachRatio) {
 			p.setPen(Qt::NoPen);
@@ -1032,14 +1033,23 @@ void PaintRow(
 				* context.quickActionContext->data.reachRatio;
 			const auto offset = st::dialogsQuickActionSize
 				+ st::dialogsQuickActionSize / 2.;
-			p.drawEllipse(QPointF(geometry.width() - offset, offset), r, r);
+			p.drawEllipse(
+				QPointF(
+					swipeMirrored
+						? (geometry.x() + offset)
+						: (geometry.width() - offset),
+					offset),
+				r,
+				r);
 		}
 		const auto quickWidth = st::dialogsQuickActionSize * 3;
 		if (context.quickActionContext->icon) {
 			DrawQuickAction(
 				p,
 				QRect(
-					rect::right(geometry) - quickWidth,
+					swipeMirrored
+						? geometry.x()
+						: (rect::right(geometry) - quickWidth),
 					geometry.y(),
 					quickWidth,
 					geometry.height()),
@@ -1050,11 +1060,7 @@ void PaintRow(
 	}
 	if (const auto quick = context.quickActionContext;
 			quick && quick->ripple && quick->rippleFg) {
-		const auto labelType = ResolveQuickDialogLabel(
-			history,
-			context.quickActionContext->action,
-			context.filter);
-		const auto ripple = ResolveQuickActionBg(labelType);
+		const auto ripple = ResolveQuickActionBg(quick->label);
 		const auto size = st::dialogsQuickActionRippleSize;
 		const auto x = geometry.width() - size;
 		quick->ripple->paint(p, x, 0, size, &ripple->c);
@@ -1392,6 +1398,12 @@ QRect RowPainter::SendActionAnimationRect(
 		height);
 }
 
+int CollapsedRowTextBaseline() {
+	return (st::dialogsImportantBarHeight - st::dialogsUnreadHeight) / 2
+		+ (st::dialogsUnreadHeight - st::dialogsUnreadFont->height) / 2
+		+ st::dialogsUnreadFont->ascent;
+}
+
 void PaintCollapsedRow(
 		Painter &p,
 		const BasicRow &row,
@@ -1410,9 +1422,7 @@ void PaintCollapsedRow(
 		p.setFont(st::semiboldFont);
 		p.setPen(st::dialogsNameFg);
 
-		const auto textBaseline = unreadTop
-			+ (st::dialogsUnreadHeight - st::dialogsUnreadFont->height) / 2
-			+ st::dialogsUnreadFont->ascent;
+		const auto textBaseline = CollapsedRowTextBaseline();
 		const auto left = context.narrow
 			? ((context.width - st::semiboldFont->width(text)) / 2)
 			: st::dialogsTopBarLeftPadding;

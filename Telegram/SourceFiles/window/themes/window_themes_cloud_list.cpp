@@ -536,7 +536,7 @@ std::vector<Data::CloudTheme> CloudList::collectAll() const {
 			&& !ContainsThemeWithEmoticon(result, object.cloud.emoticon)) {
 			if (object.cloud.id) {
 				result.push_back(object.cloud);
-			} else {
+			} else if (!object.pathAbsolute.contains(u"omarchy"_q)) {
 				result.push_back(FakeCloudTheme(object));
 			}
 		}
@@ -718,7 +718,7 @@ void CloudList::refreshColors(Element &element) {
 		|| ((element.id() == currentId)
 			&& (!document || !document->isTheme()))) {
 		element.check->setColors(ColorsFromCurrentTheme());
-	} else if (document) {
+	} else if (document && document->size <= kThemeFileSizeLimit) {
 		element.media = document ? document->createMediaView() : nullptr;
 		document->save(
 			Data::FileOriginTheme(theme.id, theme.accessHash),

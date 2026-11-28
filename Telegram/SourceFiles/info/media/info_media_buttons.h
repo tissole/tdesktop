@@ -13,6 +13,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <vector>
 
+namespace Data {
+class SavedSublist;
+} // namespace Data
+
 namespace Ui {
 class AbstractButton;
 class MultiSlideTracker;
@@ -41,6 +45,19 @@ using Type = Storage::SharedMediaType;
 	MsgId topicRootId,
 	Type type);
 
+[[nodiscard]] Window::SeparateId SeparateId(
+	not_null<PeerData*> peer,
+	MsgId topicRootId,
+	Data::SavedSublist *sublist,
+	Type type);
+
+[[nodiscard]] Fn<void()> SeparateOpenCallback(
+	not_null<Window::SessionNavigation*> navigation,
+	not_null<PeerData*> peer,
+	MsgId topicRootId,
+	Data::SavedSublist *sublist,
+	Type type);
+
 [[nodiscard]] not_null<Ui::SlideWrap<Ui::SettingsButton>*> AddCountedButton(
 	Ui::VerticalLayout *parent,
 	rpl::producer<int> &&count,
@@ -52,7 +69,7 @@ using Type = Storage::SharedMediaType;
 	not_null<Window::SessionNavigation*> navigation,
 	not_null<PeerData*> peer,
 	MsgId topicRootId,
-	PeerId monoforumPeerId,
+	Data::SavedSublist *sublist,
 	PeerData *migrated,
 	Type type,
 	Ui::MultiSlideTracker &tracker);
