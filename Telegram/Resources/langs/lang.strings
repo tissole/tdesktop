@@ -9423,6 +9423,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_context_repeater" = "Repeater";
 "lng_context_forward" = "Forward";
 "lng_context_view_as_json" = "View As JSON";
+"lng_context_view_peer_info" = "View Peer Info";
 
 "lng_pinned_message_show" = "Show pinned message";
 "lng_pinned_message_hide" = "Hide pinned message";

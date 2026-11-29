@@ -86,6 +86,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_todo_lists.h"
 #include "api/api_updates.h"
 #include "mtproto/mtproto_config.h"
+#include "mtproto/mtproto_response.h"
 #include "history/history.h"
 #include "history/history_item_helpers.h" // GetErrorForSending.
 #include "history/history_widget.h"
@@ -94,6 +95,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_context_menu.h"
 #include "history/view/history_view_schedule_box.h"
 #include "iv/editor/iv_editor_session.h"
+#include "iv/iv_instance.h"
 #include "wallet/wallet_panel.h"
 #include "window/window_columns.h"
 #include "window/window_separate_id.h"
@@ -102,6 +104,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_advanced.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
+#include "settings.h"
 #include "support/support_helper.h"
 #include "info/info_controller.h"
 #include "info/info_memento.h"
@@ -327,6 +330,7 @@ private:
 	void addToggleMuteSubmenu(bool addSeparator);
 	void addSupportInfo();
 	void addInfo();
+	void addViewPeerInfo();
 	void addStoryArchive();
 	void addNewWindow(bool addSeparator = true);
 	void addUngroup();
@@ -2067,8 +2071,32 @@ void Filler::fillHistoryActions() {
 	addLeaveChat();
 }
 
+void Filler::addViewPeerInfo() {
+	if (!_peer
+		|| _topic
+		|| _sublist
+		|| !GetEnhancedBool(u"show_json"_q)) {
+		return;
+	}
+	const auto peer = _peer;
+	const auto controller = _controller;
+	_addAction(tr::lng_context_view_peer_info(tr::now), [=] {
+		peer->session().api().exportPeerAsBase64(
+			peer,
+			crl::guard(controller, [](const QString &base64) {
+				Core::App().iv().showTLViewer(
+					MTP::details::kCurrentLayer,
+					base64);
+			}),
+			crl::guard(controller, [=](const MTP::Error &error) {
+				MTP::ShowErrorFallback(controller->uiShow(), error);
+			}));
+	}, &st::menuIconInfo);
+}
+
 void Filler::fillProfileActions() {
 	addTTLSubmenu(true);
+	addViewPeerInfo();
 	addSupportInfo();
 	addNewContact();
 	addShareContact();
