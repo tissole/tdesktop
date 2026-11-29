@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "calls/calls_instance.h"
 #include "main/main_account.h" // Account::configUpdated.
+#include "config.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "lang/lang_instance.h"
@@ -66,6 +67,10 @@ public:
 	[[nodiscard]] DcOptions &dcOptions() const;
 	[[nodiscard]] Environment environment() const;
 	[[nodiscard]] bool isTestMode() const;
+	[[nodiscard]] int apiId() const { return _apiId; }
+	[[nodiscard]] bool isBotUse() const {
+		return _clientProfile == ClientProfile::BotUse;
+	}
 
 	void resolveProxyDomain(const QString &host);
 	void setGoodProxyDomain(const QString &host, const QString &ip);
@@ -224,6 +229,8 @@ private:
 
 	const not_null<Instance*> _instance;
 	const Instance::Mode _mode = Instance::Mode::Normal;
+	const int _apiId;
+	const ClientProfile _clientProfile;
 	const std::unique_ptr<Config> _config;
 	const std::shared_ptr<base::NetworkReachability> _networkReachability;
 
@@ -319,10 +326,13 @@ Instance::Private::Private(
 : Sender(instance)
 , _instance(instance)
 , _mode(mode)
+, _apiId(fields.apiId ? fields.apiId : ApiId)
+, _clientProfile(fields.clientProfile)
 , _config(std::move(fields.config))
 , _networkReachability(base::NetworkReachability::Instance())
 , _proxySettings(Core::App().settings().proxy()) {
 	Expects(_config != nullptr);
+	Expects(!isBotUse() || fields.apiId > 0);
 
 	const auto idealThreadPoolSize = QThread::idealThreadCount();
 	_fileSessionThreads.resize(2 * std::max(idealThreadPoolSize / 2, 1));
@@ -542,7 +552,7 @@ void Instance::Private::setUserPhone(const QString &phone) {
 }
 
 void Instance::Private::badConfigurationError(const ProxyData &proxy) {
-	if (_mode == Mode::Normal) {
+	if (_mode == Mode::Normal && !isBotUse()) {
 		Core::App().badMtprotoConfigurationError(proxy);
 	}
 }
@@ -936,6 +946,9 @@ void Instance::Private::configLoadDone(const MTPConfig &result) {
 
 	const auto &data = result.c_config();
 	_config->apply(data);
+	if (isBotUse()) {
+		return;
+	}
 
 	const auto lang = qs(data.vsuggested_lang_code().value_or_empty());
 	Lang::CurrentCloudManager().setSuggestedLanguage(lang);
@@ -1026,6 +1039,10 @@ void Instance::Private::sendRequest(
 		crl::time msCanWait,
 		bool needsLayer,
 		mtpRequestId afterRequestId) {
+	if (isBotUse() && needsLayer) {
+		request = SerializedRequest::Serialize(
+			MTPInvokeWithoutUpdates<SerializedRequest>(request));
+	}
 	const auto session = getSession(shiftedDcId);
 
 	request->requestId = requestId;
@@ -1216,7 +1233,7 @@ void Instance::Private::processCallback(const Response &response) {
 }
 
 void Instance::Private::processUpdate(const Response &message) {
-	if (_updatesHandler) {
+	if (!isBotUse() && _updatesHandler) {
 		_updatesHandler(message);
 	}
 }
@@ -1698,7 +1715,7 @@ bool Instance::Private::onErrorDefault(
 		session->setConnectionNotInited();
 		session->sendPrepared(request);
 		return true;
-	} else if (type == u"CONNECTION_LANG_CODE_INVALID"_q) {
+	} else if (!isBotUse() && type == u"CONNECTION_LANG_CODE_INVALID"_q) {
 		Lang::CurrentCloudManager().resetToDefault();
 	} else if (type == u"FROZEN_METHOD_INVALID"_q) {
 		_frozenErrorReceived.fire({});
@@ -1987,11 +2004,21 @@ QString Instance::systemLangCode() const {
 }
 
 QString Instance::cloudLangCode() const {
-	return Lang::GetInstance().cloudLangCode(Lang::Pack::Current);
+	return isBotUse()
+		? systemLangCode()
+		: Lang::GetInstance().cloudLangCode(Lang::Pack::Current);
 }
 
 QString Instance::langPackName() const {
-	return Lang::GetInstance().langPackName();
+	return isBotUse() ? QString() : Lang::GetInstance().langPackName();
+}
+
+int Instance::apiId() const {
+	return _private->apiId();
+}
+
+bool Instance::isBotUse() const {
+	return _private->isBotUse();
 }
 
 rpl::producer<> Instance::writeKeysRequests() const {
