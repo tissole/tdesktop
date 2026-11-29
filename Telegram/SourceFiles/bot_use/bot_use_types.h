@@ -71,6 +71,7 @@ struct Result {
 	std::optional<MTPUpdates> updates;
 	std::vector<Data::ReactionId> chosenReactions;
 	Error error;
+	QString path;
 	int64 uploaded = 0;
 	int64 total = 0;
 	[[nodiscard]] bool terminal() const;

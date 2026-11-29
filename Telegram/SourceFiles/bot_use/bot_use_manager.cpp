@@ -16,6 +16,7 @@ constexpr auto kMaximumStoreSize = 64 * 1024 * 1024;
 } // namespace
 
 Manager::Manager(not_null<Storage::Domain*> storage) : _storage(storage) {
+	_downloads = std::make_unique<DownloadQueue>(this);
 }
 
 Manager::~Manager() = default;
@@ -129,6 +130,7 @@ void Manager::start() {
 }
 
 void Manager::finish() {
+	_downloads->finish();
 	for (const auto &[id, client] : _pending) {
 		client->stop();
 	}
@@ -147,6 +149,7 @@ void Manager::finish() {
 }
 
 void Manager::reset() {
+	_downloads->finish();
 	_pending.clear();
 	_clients.clear();
 	_retired.clear();
@@ -408,6 +411,7 @@ Error Manager::removeBot(BotId bot) {
 }
 
 void Manager::retire(std::unique_ptr<Client> client) {
+	_downloads->cancelBot(client->record().info.id);
 	client->logout();
 	const auto raw = client.get();
 	_retired.push_back(std::move(client));
@@ -762,6 +766,29 @@ void Manager::cancel(OperationId operation) {
 	for (const auto &[id, client] : _pending) {
 		client->cancel(operation);
 	}
+}
+
+DownloadId Manager::download(
+		DownloadRequest request,
+		Completion progress,
+		Completion done) {
+	return _downloads->enqueue(
+		std::move(request),
+		std::move(progress),
+		std::move(done));
+}
+
+void Manager::cancelDownload(DownloadId id) {
+	_downloads->cancel(id);
+}
+
+void Manager::setDownloadFallback(
+		Fn<void(DownloadRequest, Completion)> fallback) {
+	_downloads->setFallback(std::move(fallback));
+}
+
+rpl::producer<Result> Manager::downloadResults() const {
+	return _downloads->results();
 }
 
 bool Manager::save() {

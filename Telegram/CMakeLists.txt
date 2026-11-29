@@ -274,8 +274,14 @@ PRIVATE
     bot_use/bot_use_chat_state.h
     bot_use/bot_use_client.cpp
     bot_use/bot_use_client.h
+    bot_use/bot_use_download.cpp
+    bot_use/bot_use_download.h
+    bot_use/bot_use_download_queue.cpp
+    bot_use/bot_use_download_queue.h
     bot_use/bot_use_manager.cpp
     bot_use/bot_use_manager.h
+    bot_use/bot_use_peer.cpp
+    bot_use/bot_use_peer.h
     bot_use/bot_use_settings.cpp
     bot_use/bot_use_settings.h
     bot_use/bot_use_types.cpp

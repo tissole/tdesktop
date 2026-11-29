@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/weak_ptr.h"
+#include "bot_use/bot_use_download_queue.h"
 #include "bot_use/bot_use_settings.h"
 #include "bot_use/bot_use_types.h"
 
@@ -159,8 +160,17 @@ public:
 		Completion done = {});
 	void cancel(OperationId operation);
 
+	[[nodiscard]] DownloadId download(
+		DownloadRequest request,
+		Completion progress = {},
+		Completion done = {});
+	void cancelDownload(DownloadId id);
+	void setDownloadFallback(Fn<void(DownloadRequest, Completion)> fallback);
+	[[nodiscard]] rpl::producer<Result> downloadResults() const;
+
 private:
 	friend class Client;
+	friend class DownloadQueue;
 	[[nodiscard]] Client *client(BotId id);
 	[[nodiscard]] OperationId nextOperation();
 	[[nodiscard]] std::shared_ptr<Operation> makeOperation(
@@ -182,6 +192,7 @@ private:
 	std::map<BotId, std::unique_ptr<Client>> _clients;
 	std::map<BotId, std::unique_ptr<Client>> _pending;
 	std::vector<std::unique_ptr<Client>> _retired;
+	std::unique_ptr<DownloadQueue> _downloads;
 	BotId _nextBot = 1;
 	OperationId _nextOperation = 1;
 	uint64 _generation = 1;

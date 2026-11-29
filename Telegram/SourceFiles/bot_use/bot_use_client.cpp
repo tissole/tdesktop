@@ -943,6 +943,42 @@ void Client::requestMessage(
 			MTP_inputMessageID(MTP_int(id.msg.bare)))), std::move(done));
 }
 
+MTP::Sender *Client::sender() const {
+	return _sender.get();
+}
+
+void Client::fetchMessage(
+		const Peer &peer,
+		MsgId id,
+		Fn<void(const MTPmessages_Messages &)> done,
+		Fn<void(const MTP::Error &)> fail) {
+	if (!_sender || !_ready) {
+		fail(MTP::Error::Local(u"NOT_READY"_q, u"Bot client is not ready."_q));
+		return;
+	}
+	auto messages = MTP_vector<MTPInputMessage>(
+		1,
+		MTP_inputMessageID(MTP_int(id.bare)));
+	if (peer.channel) {
+		_sender->request(MTPchannels_GetMessages(
+			InputChannel(peer),
+			std::move(messages)
+		)).done([=](const MTPmessages_Messages &result) {
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			fail(error);
+		}).handleAllErrors().send();
+	} else {
+		_sender->request(MTPmessages_GetMessages(
+			std::move(messages)
+		)).done([=](const MTPmessages_Messages &result) {
+			done(result);
+		}).fail([=](const MTP::Error &error) {
+			fail(error);
+		}).handleAllErrors().send();
+	}
+}
+
 void Client::refresh(const Op &operation, Fn<void()> retry) {
 	if (++operation->refreshes > 1) {
 		finish(operation, OperationState::Failed, { u"FILE_REFERENCE_EXPIRED"_q });

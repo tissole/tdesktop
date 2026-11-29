@@ -3,6 +3,7 @@
 #include "base/call_delayed.h"
 #include "base/weak_ptr.h"
 #include "bot_use/bot_use_adapter.h"
+#include "bot_use/bot_use_peer.h"
 #include "iv/iv_rich_message_serializer.h"
 #include "mtproto/sender.h"
 
@@ -10,6 +11,7 @@
 
 namespace BotUse {
 
+class Download;
 class Uploader;
 
 class Client final : public base::has_weak_ptr {
@@ -26,8 +28,15 @@ public:
 	void logout();
 	void resetAuthorization();
 	[[nodiscard]] std::shared_ptr<const ResourceContext> resources() const;
+	[[nodiscard]] MTP::Sender *sender() const;
+	void fetchMessage(
+		const Peer &peer,
+		MsgId id,
+		Fn<void(const MTPmessages_Messages &)> done,
+		Fn<void(const MTP::Error &)> fail);
 
 private:
+	friend class Download;
 	friend class Uploader;
 	using Op = std::shared_ptr<Operation>;
 
