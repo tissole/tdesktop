@@ -1532,7 +1532,8 @@ PeerData *HydratePeerData(
 		MTPlong(),
 		MTPlong(),
 		MTPlong(),
-		MTPlong())).get();
+		MTPlong(),
+		MTPint())).get();
 }
 
 class ChatIdSearchController final : public PeerListSearchController {

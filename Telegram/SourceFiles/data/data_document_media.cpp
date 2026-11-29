@@ -326,23 +326,6 @@ void DocumentMedia::automaticLoad(
 		return;
 	}
 	const auto indata = _owner->filename();
-	const auto shouldLoadFromCloud = (indata.isEmpty()
-		|| Core::DetectNameType(indata) != Core::NameType::Executable)
-		&& Core::DetectNameType(filename) != Core::NameType::Executable
-		&& (item
-			? Data::AutoDownload::Should(
-				_owner->session().settings().autoDownload(),
-				item->history()->peer,
-				_owner)
-			: Data::AutoDownload::Should(
-				_owner->session().settings().autoDownload(),
-				_owner));
-	if (!toCache && !shouldLoadFromCloud) {
-		// Nothing to cache and cloud loading isn't allowed: there is no
-		// point in resolving a save path (and creating its folder on
-		// disk as a side effect) just to immediately cancel below.
-		return;
-	}
 	auto topicName = QString();
 	if (item) {
 		const auto peer = item->history()->peer.get();
@@ -365,6 +348,20 @@ void DocumentMedia::automaticLoad(
 			QDir(),
 			item ? item->history()->peer.get() : nullptr,
 			topicName);
+	const auto shouldLoadFromCloud = (indata.isEmpty()
+		|| Core::DetectNameType(indata) != Core::NameType::Executable)
+		&& Core::DetectNameType(filename) != Core::NameType::Executable
+		&& (item
+			? Data::AutoDownload::Should(
+				_owner->session().settings().autoDownload(),
+				item->history()->peer,
+				_owner)
+			: Data::AutoDownload::Should(
+				_owner->session().settings().autoDownload(),
+				_owner));
+	if (!toCache && !shouldLoadFromCloud) {
+		return;
+	}
 	const auto loadFromCloud = shouldLoadFromCloud
 		? LoadFromCloudOrLocal
 		: LoadFromLocalOnly;

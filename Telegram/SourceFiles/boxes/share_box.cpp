@@ -2362,6 +2362,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 					}
 				},
 				nullptr,
+				nullptr,
 				videoTimestamp);
 		}
 		}
@@ -2698,7 +2699,8 @@ base::weak_qptr<Ui::BoxContent> FastShareImage(
 			Fn<bool()> checkPaid,
 			TextWithTags &&comment,
 			Api::SendOptions options,
-			::Data::ForwardOptions) {
+			::Data::ForwardOptions,
+			::Data::GroupingOptions) {
 		if (*sending || result.empty()) {
 			return;
 		}

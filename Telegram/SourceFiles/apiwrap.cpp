@@ -5006,7 +5006,9 @@ FullMsgId ApiWrap::forwardMessages(
 		std::optional<TimeId> videoTimestamp) {
 	Expects(!draft.items.empty() || resumeJob);
 
-	auto &histories = _session->data().histories();
+	if (!action.options.scheduled && !action.options.shortcutId) {
+		_session->data().histories().readInbox(action.history);
+	}
 
 	for (auto i = begin(draft.items); i != end(draft.items);) {
 		const auto item = *i;

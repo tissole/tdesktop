@@ -2805,27 +2805,6 @@ if (WIN32)
         target_link_libraries(Telegram PRIVATE desktop-app::win_directx_helper)
     endif()
 
-    if (DESKTOP_APP_WIN7_BASELINE)
-        # ANGLE loads d3dcompiler_47.dll from modules folder next to exe.
-        if (build_win64)
-            set(d3d_modules_subdir x64)
-        else()
-            set(d3d_modules_subdir x86)
-        endif()
-        set(d3d_modules_dir $<TARGET_FILE_DIR:Telegram>/modules/${d3d_modules_subdir}/d3d)
-        add_custom_command(TARGET Telegram POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E make_directory ${d3d_modules_dir}
-        COMMAND
-            ${CMAKE_COMMAND} -E copy_if_different
-            ${cmake_helpers_loc}/win_directx_helper/modules/${d3d_modules_subdir}/d3d/d3dcompiler_47.dll
-            ${d3d_modules_dir}/d3dcompiler_47.dll
-        COMMENT
-            "Copying d3dcompiler_47.dll for ANGLE."
-        VERBATIM
-        )
-    endif()
-
     target_link_options(Telegram PRIVATE /PDBPAGESIZE:8192)
 
     if (DESKTOP_APP_WIN7_BASELINE)

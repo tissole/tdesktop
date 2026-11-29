@@ -85,6 +85,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
 #include "data/data_changes.h"
+#include "data/data_document.h"
 #include "data/data_download_manager.h"
 #include "data/data_chat_filters.h"
 #include "data/data_saved_messages.h"

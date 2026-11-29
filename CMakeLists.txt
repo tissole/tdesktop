@@ -42,6 +42,15 @@ include(cmake/init_target.cmake)
 include(cmake/generate_target.cmake)
 include(cmake/nuget.cmake)
 include(cmake/validate_d3d_compiler.cmake)
+if (WIN32)
+    # Local builds load the shader compiler from the system, no copy is needed.
+    function(validate_d3d_compiler target_name)
+        target_link_libraries(${target_name}
+        PRIVATE
+            desktop-app::external_openssl
+        )
+    endfunction()
+endif()
 include(cmake/target_prepare_qrc.cmake)
 
 include(cmake/options.cmake)
