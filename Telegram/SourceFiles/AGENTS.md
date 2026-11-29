@@ -270,6 +270,10 @@ This atlas divides Telegram Desktop's sources into named areas, ordered from fou
 - Paths: `SourceFiles/inline_bots/`, `SourceFiles/ui/chat/attach/attach_bot_*`, `SourceFiles/api/api_bot*`, `SourceFiles/ui/layers/standalone_layer_stack*`
 - Inline-query results with their layouts and panel, and Mini Apps: attach-menu bots, launching, the webview panel, permissions, downloads, device storage and prepared messages, plus bot button activation. It must not own the webview engine.
 
+### bot-use — acting as a bot
+- Paths: `SourceFiles/bot_use/`
+- Separate bot-identity instances authenticated by bot token, their encrypted credentials and per-chat state, uploads, and the adapter that maps a bot instance onto the message and media API. It must not own the account, its data registry or the compose UI.
+
 ### export — data export
 - Paths: `SourceFiles/export/`
 - Exporting Telegram data: the settings and progress UI, the controller that walks chats and media through its own API wrapper, the export data model and the HTML and JSON writers. Other code only starts it and shows its top bar.

@@ -268,6 +268,20 @@ PRIVATE
     api/api_websites.h
     api/api_who_reacted.cpp
     api/api_who_reacted.h
+    bot_use/bot_use_adapter.cpp
+    bot_use/bot_use_adapter.h
+    bot_use/bot_use_chat_state.cpp
+    bot_use/bot_use_chat_state.h
+    bot_use/bot_use_client.cpp
+    bot_use/bot_use_client.h
+    bot_use/bot_use_manager.cpp
+    bot_use/bot_use_manager.h
+    bot_use/bot_use_settings.cpp
+    bot_use/bot_use_settings.h
+    bot_use/bot_use_types.cpp
+    bot_use/bot_use_types.h
+    bot_use/bot_use_uploader.cpp
+    bot_use/bot_use_uploader.h
     boxes/filters/edit_filter_box.cpp
     boxes/filters/edit_filter_box.h
     boxes/filters/edit_filter_chats_list.cpp

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_domain.h"
 
+#include "bot_use/bot_use_chat_state.h"
+#include "bot_use/bot_use_manager.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/shortcuts.h"
@@ -72,6 +74,11 @@ Wallet::VaultRuntime &Domain::walletKeyring() {
 	return *_walletKeyring;
 }
 
+BotUse::Manager &Domain::botUse() const {
+	Expects(_botUse != nullptr);
+	return *_botUse;
+}
+
 bool Domain::started() const {
 	return !_accounts.empty();
 }
@@ -86,6 +93,8 @@ Storage::StartResult Domain::startWith(
 
 	const auto result = _local->start(std::move(derived));
 	if (result == Storage::StartResult::Success) {
+		_botUse = std::make_unique<BotUse::Manager>(_local.get());
+		_botUse->start();
 		activateAfterStarting();
 		Wallet::DropUnusedPasscode();
 		crl::on_main(&Core::App(), [=] { suggestExportIfNeeded(); });
@@ -122,6 +131,10 @@ bool Domain::tryPasscode(
 }
 
 void Domain::finish() {
+	if (_botUse) {
+		_botUse->finish();
+		_botUse.reset();
+	}
 	if (_walletKeyring) {
 		_walletKeyring->clear();
 	}
@@ -163,11 +176,18 @@ int Domain::activeForStorage() const {
 }
 
 void Domain::resetWithForgottenPasscode() {
+	if (_botUse) {
+		_botUse->reset();
+	} else {
+		_local->clearBotUseData();
+	}
 	if (_walletKeyring) {
 		_walletKeyring->clear();
 	}
 	if (_accounts.empty()) {
 		_local->startFromScratch();
+		_botUse = std::make_unique<BotUse::Manager>(_local.get());
+		_botUse->start();
 		activateAfterStarting();
 	} else {
 		for (const auto &[index, account] : _accounts) {
@@ -402,6 +422,7 @@ void Domain::watchSession(not_null<Account*> account) {
 	) | rpl::filter([=](Session *session) {
 		return session != nullptr;
 	}) | rpl::on_next([=](Session *session) {
+		session->botUseChats().bind(session, _botUse.get());
 		session->data().unreadBadgeChanges(
 		) | rpl::on_next([=] {
 			scheduleUpdateUnreadBadge();
@@ -450,7 +471,8 @@ void Domain::closeAccountWindows(not_null<Main::Account*> account) {
 }
 
 bool Domain::removePasscodeIfEmpty() {
-	if (_accounts.size() != 1 || _active.current()->sessionExists()) {
+	if ((_botUse && _botUse->hasCredentials())
+		|| _accounts.size() != 1 || _active.current()->sessionExists()) {
 		return false;
 	}
 	Local::reset();

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <optional>
+
 namespace MTP {
 class Config;
 class AuthKey;
@@ -133,6 +135,9 @@ public:
 		std::unique_ptr<MTP::Config> config);
 	void writeAccounts();
 	void startFromScratch();
+	[[nodiscard]] std::optional<QByteArray> readBotUseData() const;
+	[[nodiscard]] bool writeBotUseData(const QByteArray &data);
+	void clearBotUseData();
 
 	[[nodiscard]] WalletEngineValue readWalletKeyring() const;
 	[[nodiscard]] bool writeWalletKeyring(const QByteArray &bytes) const;

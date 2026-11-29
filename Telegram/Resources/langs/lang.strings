@@ -547,6 +547,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_bot_usernames_deactivate_description" = "Do you want to hide this link from the bot info page?";
 "lng_bot_usernames_description" = "Drag and drop links to change the order in which they will be displayed on the bot info page.";
 
+"lng_bot_use_disable_typing_status" = "Disable sending typing status";
+"lng_bot_use_auto_switch_rich_editor" = "Auto switch to bot when opening rich editor";
+"lng_bot_use_allow_reply_and_repeat_bots" = "Allow replying and repeating bot messages";
+
 "lng_bio_placeholder" = "Bio";
 
 "lng_collectible_username_title" = "{username} is a collectible username that belongs to";

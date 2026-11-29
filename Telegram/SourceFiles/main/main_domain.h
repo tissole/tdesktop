@@ -16,6 +16,10 @@ class PasscodeDerivation;
 enum class StartResult : uchar;
 } // namespace Storage
 
+namespace BotUse {
+class Manager;
+} // namespace BotUse
+
 namespace MTP {
 enum class Environment : uchar;
 } // namespace MTP
@@ -71,6 +75,7 @@ public:
 	[[nodiscard]] Storage::Domain &local() const {
 		return *_local;
 	}
+	[[nodiscard]] BotUse::Manager &botUse() const;
 
 	[[nodiscard]] Wallet::VaultRuntime &walletKeyring();
 
@@ -143,6 +148,7 @@ private:
 
 	const QString _dataName;
 	const std::unique_ptr<Storage::Domain> _local;
+	std::unique_ptr<BotUse::Manager> _botUse;
 
 	std::shared_ptr<Wallet::VaultRuntime> _walletKeyring;
 	std::vector<AccountWithIndex> _accounts;
