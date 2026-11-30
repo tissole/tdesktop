@@ -285,6 +285,24 @@ BotId DeleteBot(not_null<HistoryItem*> item) {
 	return CanDeleteAs(item, bot) ? bot : 0;
 }
 
+BotId RichEditBot(not_null<HistoryItem*> item) {
+	const auto peer = item->history()->peer;
+	if (peer->isMegagroup()) {
+		return item->richPage() ? EditBot(item) : 0;
+	}
+	const auto writable = peer->isBroadcast()
+		&& item->richPage()
+		&& item->isRegular()
+		&& IsServerMsgId(item->id)
+		&& !item->isScheduled()
+		&& !item->isSending()
+		&& !item->hasFailed()
+		&& !item->isEditingMedia()
+		&& !IsAnchoredEphemeral(item)
+		&& item->paidType() == PaidPostType::None;
+	return writable ? Selected(item->history()) : 0;
+}
+
 Error ValidateSend(BotId bot, const Api::SendAction &action) {
 	const auto history = action.history;
 	if (!bot) {
@@ -593,6 +611,60 @@ bool EditPrepared(
 		ShowSendError(item->history(), { u"BOT_EDIT_FAILED"_q });
 	}
 	return operation != 0;
+}
+
+BotId RichDraftBot(not_null<History*> history, const FullReplyTo &reply) {
+	return history->session().botUseChats().richDraftBot(
+		history->peer->id,
+		reply.topicRootId,
+		reply.monoforumPeerId).value_or(0);
+}
+
+Completion RichDraftCompletion(
+		const Api::SendAction &action,
+		std::shared_ptr<const Iv::RichPage> expected) {
+	if (!action.clearDraft) {
+		return {};
+	}
+	const auto history = action.history;
+	const auto peer = history->peer->id;
+	const auto topicRootId = action.replyTo.topicRootId;
+	const auto monoforumPeerId = action.replyTo.monoforumPeerId;
+	const auto draft = history->cloudDraft(topicRootId, monoforumPeerId);
+	if (!expected) {
+		expected = draft ? draft->richMessage : nullptr;
+	}
+	if (!expected) {
+		return {};
+	}
+	return [weak = base::make_weak(&history->session()),
+			peer, topicRootId, monoforumPeerId, expected](const Result &result) {
+		if (result.state != OperationState::Completed) {
+			return;
+		}
+		const auto session = weak.get();
+		const auto history = session
+			? session->data().historyLoaded(peer) : nullptr;
+		if (!history) {
+			return;
+		}
+		const auto current = history->cloudDraft(topicRootId, monoforumPeerId);
+		if (current && current->richMessage != expected) {
+			return;
+		}
+		session->botUseChats().clearRichDraft(
+			peer, topicRootId, monoforumPeerId);
+		history->clearCloudDraft(topicRootId, monoforumPeerId);
+		if (const auto thread = history->threadFor(
+				topicRootId, monoforumPeerId)) {
+			const auto cleared = history->createCloudDraft(
+				topicRootId, monoforumPeerId, nullptr);
+			if (cleared) {
+				session->api().saveDraftToCloud(not_null{ thread }, *cleared);
+			}
+		}
+		history->applyCloudDraft(topicRootId, monoforumPeerId);
+	};
 }
 
 bool SendText(BotId bot, Api::MessageToSend message, std::optional<MsgId> localId) {
@@ -930,6 +1002,61 @@ bool SendExisting(
 			.photo = prepared->type == SendMediaType::Photo,
 			.message = fullId,
 		} }));
+	if (!operation) {
+		return false;
+	}
+	NotifySent(history);
+	return true;
+}
+
+bool SendRich(
+		BotId bot,
+		std::shared_ptr<const Iv::RichPage> page,
+		Api::SendAction action,
+		const std::vector<RichMediaSource> &sources,
+		Completion done) {
+	const auto history = action.history;
+	if (const auto error = ValidateSend(bot, action)) {
+		ShowSendError(history, error);
+		return false;
+	}
+	if (!page) {
+		ShowSendError(history, { u"RICH_MESSAGE_EMPTY"_q });
+		return false;
+	}
+	auto probe = Operation();
+	if (const auto error = SnapshotRich(*page, sources, probe)) {
+		ShowSendError(history, error);
+		return false;
+	}
+	const auto id = FullMsgId(history->peer->id,
+		history->session().data().nextLocalMessageId());
+	const auto info = FindBot(history, bot);
+	auto targets = std::vector<LocalUploadTarget>();
+	for (const auto &source : sources) {
+		if (source.file) {
+			PrepareLocalMediaPreview(&history->session(), source.file);
+			targets.push_back({
+				.id = source.file->id,
+				.photo = source.file->type == SendMediaType::Photo,
+				.message = id,
+			});
+		}
+	}
+	const auto item = history->addNewLocalMessage(
+		LocalFields(action, info.userId, id.msg),
+		TextWithEntities(),
+		MTP_messageMediaEmpty());
+	item->applyLocalRichPage(page);
+	history->session().botUseChats().beginSend(id, info.userId);
+	history->session().api().sendAction(action);
+	const auto operation = history->session().domain().botUse().sendRichMessage(
+		bot,
+		page,
+		action,
+		CompletionFor(history, { id }, std::move(done)),
+		sources,
+		LocalUploadProgress(&history->session(), std::move(targets)));
 	if (!operation) {
 		return false;
 	}

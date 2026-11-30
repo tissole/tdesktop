@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer_rpl.h"
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
+#include "bot_use/bot_use_sending.h"
 #include "boxes/star_gift_box.h"
 #include "boxes/compose_ai_box.h"
 #include "boxes/edit_caption_box.h"
@@ -5976,7 +5977,10 @@ void ComposeControls::editMessage(not_null<HistoryItem*> item) {
 			_show->showToast(tr::lng_edit_error(tr::now));
 			return;
 		}
-		Iv::Editor::ShowEditBox(_regularWindow, item);
+		Iv::Editor::ShowEditBox(
+			_regularWindow,
+			item,
+			BotUse::RichEditBot(item));
 		return;
 	} else if (_voiceRecordBar->isActive()) {
 		_show->showToast(tr::lng_edit_caption_voice(tr::now));

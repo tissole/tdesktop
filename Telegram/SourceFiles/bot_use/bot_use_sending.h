@@ -17,6 +17,7 @@ namespace BotUse {
 [[nodiscard]] BotId DeleteBot(not_null<HistoryItem*> item);
 [[nodiscard]] bool CanEditAs(not_null<HistoryItem*> item, BotId bot);
 [[nodiscard]] bool CanDeleteAs(not_null<HistoryItem*> item, BotId bot);
+[[nodiscard]] BotId RichEditBot(not_null<HistoryItem*> item);
 [[nodiscard]] std::optional<MTPInputMedia> ExistingEditMedia(
 	not_null<HistoryItem*> item,
 	bool spoilered,
@@ -31,6 +32,12 @@ namespace BotUse {
 	BotId bot,
 	not_null<Main::Session*> session,
 	const std::shared_ptr<FilePrepareResult> &file);
+[[nodiscard]] BotId RichDraftBot(
+	not_null<History*> history,
+	const FullReplyTo &reply);
+[[nodiscard]] Completion RichDraftCompletion(
+	const Api::SendAction &action,
+	std::shared_ptr<const Iv::RichPage> expected = {});
 [[nodiscard]] Error ValidateSend(BotId bot, const Api::SendAction &action);
 void ShowSendError(not_null<History*> history, const Error &error);
 void PrepareLocalMediaPreview(
@@ -47,6 +54,12 @@ void FailLocalMediaUpload(
 	BotId bot,
 	Api::MessageToSend message,
 	std::optional<MsgId> localId = std::nullopt);
+[[nodiscard]] bool SendRich(
+	BotId bot,
+	std::shared_ptr<const Iv::RichPage> page,
+	Api::SendAction action,
+	const std::vector<RichMediaSource> &sources = {},
+	Completion done = {});
 [[nodiscard]] bool SendLocation(
 	BotId bot,
 	Api::SendAction action,

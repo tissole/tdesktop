@@ -11414,7 +11414,10 @@ void HistoryWidget::editMessage(
 		return;
 	}
 	if (item->richPage()) {
-		Iv::Editor::ShowEditBox(controller(), item);
+		Iv::Editor::ShowEditBox(
+			controller(),
+			item,
+			BotUse::RichEditBot(item));
 		return;
 	} else if (_chooseTheme) {
 		toggleChooseChatTheme(_peer);
