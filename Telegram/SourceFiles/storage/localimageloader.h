@@ -225,6 +225,7 @@ struct FileLoadTo {
 	Api::SendOptions options;
 	FullReplyTo replyTo;
 	MsgId replaceMediaOf;
+	uint64 botUse = 0;
 };
 
 using UploadFileParts = std::vector<QByteArray>;

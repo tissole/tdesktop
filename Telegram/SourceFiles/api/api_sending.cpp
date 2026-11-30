@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "base/random.h"
 #include "base/unixtime.h"
+#include "bot_use/bot_use_sending.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/data_document.h"
 #include "data/data_photo.h"
@@ -702,6 +703,19 @@ void SendExistingDocument(
 		not_null<DocumentData*> document,
 		std::optional<MsgId> localMessageId,
 		PhotoData *videoCover) {
+	if (const auto bot = BotUse::Selected(message.action.history)) {
+		if (videoCover) {
+			BotUse::ShowSendError(
+				message.action.history,
+				{ u"UNSUPPORTED_MEDIA"_q });
+			return;
+		}
+		if (!BotUse::SendExisting(bot, std::move(message),
+				nullptr, document, localMessageId)) {
+			return;
+		}
+		return;
+	}
 	const auto inputMedia = [=] {
 		using Flag = MTPDinputMediaDocument::Flag;
 		return MTP_inputMediaDocument(
@@ -786,6 +800,13 @@ void SendExistingPhoto(
 		MessageToSend &&message,
 		not_null<PhotoData*> photo,
 		std::optional<MsgId> localMessageId) {
+	if (const auto bot = BotUse::Selected(message.action.history)) {
+		if (!BotUse::SendExisting(bot, std::move(message),
+				photo, nullptr, localMessageId)) {
+			return;
+		}
+		return;
+	}
 	const auto inputMedia = [=] {
 		return MTP_inputMediaPhoto(
 			MTP_flags(0),
@@ -950,6 +971,12 @@ bool SendDice(MessageToSend &message) {
 }
 
 void SendLocation(SendAction action, float64 lat, float64 lon) {
+	if (const auto bot = BotUse::Selected(action.history)) {
+		if (!BotUse::SendLocation(bot, action, lat, lon)) {
+			return;
+		}
+		return;
+	}
 	SendSimpleMedia(
 		action,
 		MTP_inputMediaGeoPoint(
@@ -1450,6 +1477,13 @@ static void TrackSingleUploadDoneToast(
 void SendConfirmedFile(
 		not_null<Main::Session*> session,
 		const std::shared_ptr<FilePrepareResult> &file) {
+	if (file->to.botUse) {
+		const auto sent = BotUse::SendPrepared(file->to.botUse, session, file);
+		if (!sent) {
+			return;
+		}
+		return;
+	}
 	if (file->batch && !file->batch->sessionId) {
 		file->batch->sessionId = session->uniqueId();
 	}

@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_privacy.h"
 #include "api/api_read_metrics.h"
 #include "api/api_views.h"
+#include "bot_use/bot_use_sending.h"
 #include "data/data_dedup_db.h"
 #include "data/data_download_manager.h"
 #include "data/data_file_hash.h"
@@ -263,11 +264,13 @@ void ShowChannelsLimitBox(not_null<PeerData*> peer) {
 
 [[nodiscard]] FileLoadTo FileLoadTaskOptions(const Api::SendAction &action) {
 	const auto peer = action.history->peer;
-	return FileLoadTo(
+	auto result = FileLoadTo(
 		peer->id,
 		action.options,
 		action.replyTo,
 		action.replaceMediaOf);
+	result.botUse = BotUse::Selected(action.history);
+	return result;
 }
 
 [[nodiscard]] std::unique_ptr<FileLoadTask> PrepareVideoCoverTask(
@@ -6222,6 +6225,11 @@ void ApiWrap::sendSharedContact(
 		UserId userId,
 		const SendAction &action,
 		Fn<void(bool)> done) {
+	if (BotUse::Selected(action.history)) {
+		BotUse::ShowSendError(action.history, { u"UNSUPPORTED_MEDIA"_q });
+		if (done) { done(false); }
+		return;
+	}
 	sendAction(action);
 
 	const auto history = action.history;
@@ -6762,6 +6770,12 @@ void ApiWrap::sendMessage(
 		MessageToSend &&message,
 		std::optional<MsgId> localMessageId) {
 	const auto history = message.action.history;
+	if (const auto bot = BotUse::Selected(history)) {
+		if (!BotUse::SendText(bot, std::move(message), localMessageId)) {
+			return;
+		}
+		return;
+	}
 	const auto peer = history->peer;
 	const auto &textWithTags = message.textWithTags;
 
@@ -7119,6 +7133,11 @@ void ApiWrap::sendInlineResult(
 		SendAction action,
 		std::optional<MsgId> localMessageId,
 		Fn<void(bool)> done) {
+	if (BotUse::Selected(action.history)) {
+		BotUse::ShowSendError(action.history, { u"UNSUPPORTED_MEDIA"_q });
+		if (done) { done(false); }
+		return;
+	}
 	StripEphemeralReply(_session, action.replyTo);
 	sendAction(action);
 
