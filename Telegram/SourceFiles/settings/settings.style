@@ -25,6 +25,14 @@ settingsButtonRightLabelSpoiler: SettingsButton(settingsButton) {
 settingsButtonNoIcon: SettingsButton(settingsButton) {
 	padding: margins(22px, 10px, 22px, 8px);
 }
+settingsBotUseRow: SettingsButton(settingsButtonRightLabelSpoiler) {
+	iconLeft: 24px;
+}
+settingsBotUseUserpic: UserpicButton(defaultUserpicButton) {
+	size: size(32px, 32px);
+	photoSize: 32px;
+}
+settingsBotUseAvatarLeft: 20px;
 settingsButtonLight: SettingsButton(settingsButton) {
 	textFg: lightButtonFg;
 	textFgOver: lightButtonFgOver;

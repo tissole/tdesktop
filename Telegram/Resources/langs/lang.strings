@@ -550,6 +550,37 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_bot_use_disable_typing_status" = "Disable sending typing status";
 "lng_bot_use_auto_switch_rich_editor" = "Auto switch to bot when opening rich editor";
 "lng_bot_use_allow_reply_and_repeat_bots" = "Allow replying and repeating bot messages";
+"lng_bot_use_behavior" = "Behavior";
+"lng_bot_use_settings" = "BotUse Settings";
+"lng_bot_use_about" = "We recommend reading the {link} before using BotUse.";
+"lng_bot_use_about_link" = "usage guide";
+"lng_bot_use_api_settings" = "API Settings";
+"lng_bot_use_api_credentials" = "Configure API credentials";
+"lng_bot_use_api_id" = "API ID";
+"lng_bot_use_api_hash" = "API HASH";
+"lng_bot_use_api_remove_bots_first" = "Remove all added bots before changing API credentials.";
+"lng_bot_use_saved" = "BotUse API credentials saved.";
+"lng_bot_use_manage" = "Bot Manager";
+"lng_bot_use_add" = "Add Bot";
+"lng_bot_use_added" = "Bot added to BotUse.";
+"lng_bot_use_token" = "Bot token";
+"lng_bot_use_unknown" = "Unknown bot";
+"lng_bot_use_auto_login_startup" = "Auto login on start";
+"lng_bot_use_reauthenticate" = "Authenticate again";
+"lng_bot_use_replace_token" = "Update bot token";
+"lng_bot_use_remove_confirm" = "Remove this bot from BotUse?";
+"lng_bot_use_state_unconfigured" = "API credentials required";
+"lng_bot_use_state_disconnected" = "Disconnected";
+"lng_bot_use_state_authenticating" = "Authenticating";
+"lng_bot_use_state_ready" = "Ready";
+"lng_bot_use_state_needs_auth" = "Authentication required";
+"lng_bot_use_state_config_error" = "API configuration error";
+"lng_bot_use_invalid_api" = "Enter a valid API ID and a 32-character hexadecimal API HASH.";
+"lng_bot_use_duplicate" = "This bot has already been added.";
+"lng_bot_use_invalid_token" = "Enter a valid bot token.";
+"lng_bot_use_busy" = "BotUse is busy. Try again after the current operation finishes.";
+"lng_bot_use_store_error" = "BotUse could not save its encrypted data.";
+"lng_bot_use_error" = "BotUse error: {error}";
 
 "lng_bio_placeholder" = "Bio";
 
