@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
 #include "base/event_filter.h"
+#include "bot_use/bot_use_sending.h"
 #include "boxes/premium_limits_box.h"
 #include "boxes/premium_preview_box.h"
 #include "boxes/send_files_box.h"
@@ -246,12 +247,14 @@ EditCaptionBox::EditCaptionBox(
 	bool spoilered,
 	bool invertCaption,
 	Ui::PreparedList &&list,
-	Fn<void()> saved)
+	Fn<void()> saved,
+	uint64 botUse)
 : _controller(controller)
 , _historyItem(item)
 , _suggest(suggest)
 , _isAllowedEditMedia(item->allowsEditMedia())
 , _albumType(ComputeAlbumType(item))
+, _botUse(botUse ? botUse : BotUse::EditBot(item))
 , _controls(base::make_unique_q<Ui::VerticalLayout>(this))
 , _scroll(base::make_unique_q<Ui::ScrollArea>(this, st::boxScroll))
 , _field(base::make_unique_q<Ui::InputField>(
@@ -1296,7 +1299,7 @@ void EditCaptionBox::applyChanges() {
 }
 
 void EditCaptionBox::save(bool unformatted) {
-	if (_saveRequestId) {
+	if (_saveRequestId || _botEditSubmitting) {
 		return;
 	}
 
@@ -1304,6 +1307,11 @@ void EditCaptionBox::save(bool unformatted) {
 		_historyItem->fullId());
 	if (!item) {
 		_error = tr::lng_edit_deleted(tr::now);
+		update();
+		return;
+	}
+	if (_botUse && !BotUse::CanEditAs(item, _botUse)) {
+		_error = tr::lng_edit_error(tr::now);
 		update();
 		return;
 	}
@@ -1350,7 +1358,8 @@ void EditCaptionBox::save(bool unformatted) {
 			std::move(_preparedList),
 			(compressed ? SendMediaType::Photo : SendMediaType::File),
 			std::move(textWithTags),
-			action);
+			action,
+			_botUse);
 		closeAfterSave();
 		return;
 	}
@@ -1383,6 +1392,35 @@ void EditCaptionBox::save(bool unformatted) {
 			session.api().request(base::take(_saveRequestId)).cancel();
 		}
 	});
+
+	if (_botUse) {
+		_botEditSubmitting = true;
+		const auto submitted = BotUse::SubmitEdit(
+			item,
+			_botUse,
+			BotUse::Edit{
+				.message = item->fullId(),
+				.text = sending,
+				.inputMedia = BotUse::ExistingEditMedia(
+					item,
+					_mediaEditManager.spoilered(),
+					_mediaEditManager.videoCover()),
+				.options = options,
+			},
+			crl::guard(this, [=](const BotUse::Result &result) {
+				_botEditSubmitting = false;
+				if (result.state == BotUse::OperationState::Completed) {
+					closeAfterSave();
+				} else if (!result.error.silent()) {
+					_error = result.error.type;
+					update();
+				}
+			}));
+		if (!submitted) {
+			_botEditSubmitting = false;
+		}
+		return;
+	}
 
 	_saveRequestId = Api::EditCaption(item, sending, options, done, fail);
 }

@@ -226,6 +226,7 @@ struct FileLoadTo {
 	FullReplyTo replyTo;
 	MsgId replaceMediaOf;
 	uint64 botUse = 0;
+	std::shared_ptr<Fn<void(bool, QString)>> botUseEditDone;
 };
 
 using UploadFileParts = std::vector<QByteArray>;

@@ -48,7 +48,8 @@ public:
 		bool spoilered,
 		bool invertCaption,
 		Ui::PreparedList &&list,
-		Fn<void()> saved);
+		Fn<void()> saved,
+		uint64 botUse = 0);
 	~EditCaptionBox();
 
 	static void StartMediaReplace(
@@ -130,6 +131,7 @@ private:
 	const SuggestOptions _suggest;
 	const bool _isAllowedEditMedia;
 	const Ui::AlbumType _albumType;
+	const uint64 _botUse;
 
 	const base::unique_qptr<Ui::VerticalLayout> _controls;
 	const base::unique_qptr<Ui::ScrollArea> _scroll;
@@ -154,6 +156,7 @@ private:
 	HistoryView::MediaEditManager _mediaEditManager;
 
 	mtpRequestId _saveRequestId = 0;
+	bool _botEditSubmitting = false;
 
 	base::Timer _checkChangedTimer;
 	bool _isPhoto = false;

@@ -27,11 +27,13 @@ class DeleteMessagesBox final : public Ui::BoxContent {
 public:
 	DeleteMessagesBox(
 		QWidget*,
-		not_null<HistoryItem*> item);
+		not_null<HistoryItem*> item,
+		uint64 botUse = 0);
 	DeleteMessagesBox(
 		QWidget*,
 		not_null<Main::Session*> session,
-		MessageIdsList &&selected);
+		MessageIdsList &&selected,
+		uint64 botUse = 0);
 	DeleteMessagesBox(
 		QWidget*,
 		not_null<PeerData*> peer,
@@ -71,6 +73,7 @@ private:
 	const QDate _wipeHistoryFirstToDelete;
 	const QDate _wipeHistoryLastToDelete;
 	const MessageIdsList _ids;
+	const uint64 _botUse = 0;
 
 	bool _revokeForBot = false;
 	bool _revokeJustClearForChannel = false;
@@ -82,6 +85,7 @@ private:
 
 	int _fullHeight = 0;
 	bool _confirmedDeletePaidSuggestedPosts = false;
+	bool _deleteSubmitting = false;
 
 	Fn<void()> _deleteConfirmedCallback;
 

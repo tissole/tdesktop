@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_chat_section.h"
 
+#include "bot_use/bot_use_sending.h"
 #include "history/admin_log/history_admin_log_section.h"
 #include "history/view/controls/history_view_top_controls.h"
 #include "history/view/controls/history_view_bottom_controls.h"
@@ -2834,7 +2835,9 @@ void ChatWidget::edit(
 			|| !webpage.manual)
 		&& !hasMediaWithCaption) {
 		if (item->computeSuggestionActions() == SuggestionActions::None) {
-			controller()->show(Box<DeleteMessagesBox>(item));
+			controller()->show(Box<DeleteMessagesBox>(
+				item,
+				BotUse::DeleteBot(item)));
 		}
 		return;
 	} else {
@@ -2912,6 +2915,33 @@ void ChatWidget::edit(
 			options,
 			withPaymentApproved);
 		if (!checked) {
+			return;
+		}
+	}
+
+	if (const auto bot = BotUse::EditBot(item)) {
+		const auto submitted = BotUse::SubmitEdit(
+			item,
+			bot,
+			BotUse::Edit{
+				.message = editingId,
+				.text = sending,
+				.inputMedia = BotUse::ExistingEditMedia(
+					item,
+					spoilered,
+					videoCover),
+				.webPage = webpage,
+				.options = options,
+			},
+			crl::guard(weak, [=](const BotUse::Result &result) {
+				if (result.state == BotUse::OperationState::Completed) {
+					_composeControls->cancelEditMessage();
+					clearEditDraft();
+				} else if (!result.error.silent()) {
+					controller()->showToast(result.error.type);
+				}
+			}));
+		if (submitted) {
 			return;
 		}
 	}

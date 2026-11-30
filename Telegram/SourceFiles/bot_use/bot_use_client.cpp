@@ -318,8 +318,7 @@ void Client::checkPeer(const Op &operation) {
 				finish(operation, OperationState::Failed, { u"UNSUPPORTED_PEER"_q });
 			} else if (operation->kind == Kind::Typing && operation->channel) {
 				finish(operation, OperationState::Failed, { u"UNSUPPORTED_PEER"_q });
-			} else if (operation->kind == Kind::Delete
-				|| (Editing(operation->kind) && !operation->channel)) {
+			} else if (Editing(operation->kind) && !operation->channel) {
 				checkOwnership(operation, [=] { prepare(operation); });
 			} else {
 				prepare(operation);

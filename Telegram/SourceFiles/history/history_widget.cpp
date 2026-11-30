@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_send_progress.h"
 #include "api/api_unread_things.h"
 #include "base/random.h"
+#include "bot_use/bot_use_sending.h"
 #include "boxes/compose_ai_box.h"
 #include "bulk_forward/bulk_forward_entry.h"
 #include "ui/boxes/confirm_box.h"
@@ -6044,7 +6045,9 @@ void HistoryWidget::saveEditMessage(Api::SendOptions options) {
 			|| !webPageDraft.manual)
 		&& !hasMediaWithCaption) {
 		if (item->computeSuggestionActions() == SuggestionActions::None) {
-			controller()->show(Box<DeleteMessagesBox>(item));
+			controller()->show(Box<DeleteMessagesBox>(
+				item,
+				BotUse::DeleteBot(item)));
 		}
 		return;
 	} else {
@@ -6123,6 +6126,35 @@ void HistoryWidget::saveEditMessage(Api::SendOptions options) {
 			options,
 			withPaymentApproved);
 		if (!checked) {
+			return;
+		}
+	}
+
+	if (const auto bot = BotUse::EditBot(item)) {
+		const auto id = item->fullId();
+		const auto submitted = BotUse::SubmitEdit(
+			item,
+			bot,
+			BotUse::Edit{
+				.message = id,
+				.text = sending,
+				.inputMedia = BotUse::ExistingEditMedia(
+					item,
+					_mediaEditManager.spoilered(),
+					_mediaEditManager.videoCover()),
+				.webPage = webPageDraft,
+				.options = options,
+			},
+			crl::guard(this, [=](const BotUse::Result &result) {
+				if (result.state == BotUse::OperationState::Completed) {
+					if (_editMsgId == id.msg) {
+						cancelEdit();
+					}
+				} else if (!result.error.silent()) {
+					controller()->showToast(result.error.type);
+				}
+			}));
+		if (submitted) {
 			return;
 		}
 	}
