@@ -336,6 +336,8 @@ private:
 	base::flat_set<uchar> _dcIndicesWithFastRequests;
 	crl::time _latestDcIndexAdded = 0;
 	crl::time _latestDcIndexRemoved = 0;
+	crl::time _nextSendAt = 0;
+	int _sendPaceRemainder = 0;
 	std::vector<Request> _pendingFromRemovedDcIndices;
 
 	base::flat_map<FullMsgId, FullMsgId> _videoIdToCoverId;

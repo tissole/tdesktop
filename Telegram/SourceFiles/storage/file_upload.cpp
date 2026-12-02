@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/file_upload.h"
 
+#include "storage/file_upload_limits.h"
 #include "api/api_editing.h"
 #include "api/api_send_progress.h"
 #include "base/random.h"
@@ -78,9 +79,6 @@ bool IsResumeActive(const QString &path) {
 	return ResumeActivePaths().contains(path);
 }
 
-// max 1mb uploaded at the same time in each session
-constexpr auto kMaxUploadPerSession = 1024 * 1024;
-
 constexpr auto kDocumentMaxPartsCountDefault = 4000;
 
 // 32kb for tiny document ( < 1mb )
@@ -98,8 +96,7 @@ constexpr auto kDocumentUploadPartSize3 = 256 * 1024;
 // 512kb for large document ( <= 1500mb )
 constexpr auto kDocumentUploadPartSize4 = 512 * 1024;
 
-// One part each half second, if not uploaded faster.
-constexpr auto kUploadRequestInterval = crl::time(250);
+constexpr auto kUnpacedRetryInterval = crl::time(250);
 
 // How much time without upload causes additional session kill.
 constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
@@ -107,7 +104,6 @@ constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
 // How much wait after session kill before killing another one.
 constexpr auto kWaitForNormalizeTimeout = 8 * crl::time(1000);
 
-constexpr auto kMaxSessionsCount = 8;
 constexpr auto kFastRequestThreshold = 1 * crl::time(1000);
 constexpr auto kSlowRequestThreshold = 8 * crl::time(1000);
 
@@ -1072,7 +1068,7 @@ QByteArray Uploader::readDocPart(not_null<Entry*> entry) {
 
 bool Uploader::canAddDcIndex() const {
 	const auto count = int(_sentPerDcIndex.size());
-	return (count < kMaxSessionsCount)
+	return (count < UploadLimits::kSessionsCount)
 		&& (count == int(_dcIndicesWithFastRequests.size()));
 }
 
@@ -1190,7 +1186,7 @@ auto Uploader::sendDocPart(not_null<Entry*> entry, uchar dcIndex)
 	const auto itemId = entry->itemId;
 	const auto alreadySent = _sentPerDcIndex[dcIndex];
 	const auto willProbablyBeSent = entry->docPartSize;
-	if (alreadySent + willProbablyBeSent > kMaxUploadPerSession) {
+	if (alreadySent + willProbablyBeSent > UploadLimits::kMaxBytesPerSession) {
 		return SendResult::DcIndexFull;
 	}
 
@@ -1236,7 +1232,7 @@ auto Uploader::sendSlicedPart(not_null<Entry*> entry, uchar dcIndex)
 	const auto itemId = entry->itemId;
 	const auto alreadySent = _sentPerDcIndex[dcIndex];
 	const auto willBeSent = entry->parts->at(entry->partsSent).size();
-	if (alreadySent + willBeSent >= kMaxUploadPerSession) {
+	if (alreadySent + willBeSent >= UploadLimits::kMaxBytesPerSession) {
 		return SendResult::DcIndexFull;
 	}
 
@@ -1267,34 +1263,55 @@ void Uploader::maybeSend() {
 		_stopSessionsTimer.cancel();
 	}
 
-	auto usedDcIndices = base::flat_set<uchar>();
-	while (true) {
-		const auto maybeDcIndex = chooseDcIndexForNextRequest(usedDcIndices);
-		if (!maybeDcIndex.has_value()) {
-			break;
-		}
-		const auto dcIndex = *maybeDcIndex;
-		while (true) {
-			const auto entry = chooseEntryForNextRequest();
-			if (!entry) {
-				return;
-			}
-			const auto result = sendPart(entry, dcIndex);
-			if (result == SendResult::DcIndexFull) {
-				return;
-			} else if (result == SendResult::Success) {
-				break;
-			}
-			// If this entry failed, we try the next one.
-		}
-		if (_sentPerDcIndex[dcIndex] >= kAcceptAsFastIfTotalAtLeast) {
-			usedDcIndices.emplace(dcIndex);
+	// Only free accounts are paced: premium is allowed a higher rate.
+	const auto paced = !session().premium();
+
+	const auto now = crl::now();
+	if (paced) {
+		if (_nextSendAt > now) {
+			_nextTimer.callOnce(_nextSendAt - now);
+			return;
+		} else if (now - _nextSendAt >= UploadLimits::kPace) {
+			_nextSendAt = now; // don't save up a burst after a stall
 		}
 	}
-	if (usedDcIndices.empty()) {
+
+	const auto noDcIndicesUsed = base::flat_set<uchar>();
+	auto stalled = false;
+	while (true) {
+		const auto entry = chooseEntryForNextRequest();
+		const auto dcIndex = entry
+			? chooseDcIndexForNextRequest(noDcIndicesUsed)
+			: std::optional<uchar>();
+		if (!entry || !dcIndex.has_value()) {
+			stalled = true;
+			break;
+		}
+		const auto result = sendPart(entry, *dcIndex);
+		if (result == SendResult::DcIndexFull) {
+			stalled = true;
+			break;
+		} else if (result != SendResult::Success) {
+			continue; // If this entry failed, we try the next one.
+		}
+		if (paced) {
+			_nextSendAt += UploadLimits::kPace;
+			_sendPaceRemainder += UploadLimits::kPaceRemainder;
+			if (_sendPaceRemainder >= UploadLimits::kRequestsPerSecond) {
+				_sendPaceRemainder -= UploadLimits::kRequestsPerSecond;
+				_nextSendAt += crl::time(1);
+			}
+			if (_nextSendAt > crl::now()) {
+				break;
+			}
+		}
+	}
+	if (!paced) {
+		_nextTimer.callOnce(kUnpacedRetryInterval);
+	} else if (stalled) {
 		_nextTimer.cancel();
 	} else {
-		_nextTimer.callOnce(kUploadRequestInterval);
+		_nextTimer.callOnce(std::max(_nextSendAt - crl::now(), crl::time(1)));
 	}
 }
 
