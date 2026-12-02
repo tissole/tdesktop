@@ -1,7 +1,11 @@
 #pragma once
 
+#include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "bot_use/bot_use_adapter.h"
+#include "storage/file_upload_limits.h"
+
+#include <array>
 
 namespace BotUse {
 
@@ -26,7 +30,12 @@ private:
 		bool photo,
 		Fn<void(MTPInputFile)> done);
 	void sendParts(std::shared_ptr<File> file);
-	void partDone(std::shared_ptr<File> file, int size, const MTPBool &result);
+	void partDone(
+		std::shared_ptr<File> file,
+		int session,
+		int size,
+		const MTPBool &result);
+	[[nodiscard]] int chooseSession();
 	void mediaReady(
 		std::shared_ptr<Operation> operation,
 		MediaSource source,
@@ -34,6 +43,12 @@ private:
 		Fn<void(MTPInputMedia)> done);
 
 	const not_null<Client*> _client;
+	base::Timer _nextTimer;
+	std::weak_ptr<File> _waiting;
+	std::array<int, Storage::UploadLimits::kSessionsCount> _inFlight = { };
+	int _sessionsUsed = 0;
+	crl::time _nextSendAt = 0;
+	int _paceRemainder = 0;
 
 };
 

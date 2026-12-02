@@ -9,6 +9,9 @@
 namespace BotUse {
 namespace {
 
+namespace Limits = Storage::UploadLimits;
+
+// Same parts, sessions, in-flight size and pace as the user uploader.
 constexpr auto kPartSize = 512 * 1024;
 constexpr auto kBigFile = int64(10) * 1024 * 1024;
 
@@ -42,7 +45,9 @@ Uploader::File::~File() {
 	}
 }
 
-Uploader::Uploader(not_null<Client*> client) : _client(client) {
+Uploader::Uploader(not_null<Client*> client)
+: _client(client)
+, _nextTimer([=] { if (const auto file = _waiting.lock()) sendParts(file); }) {
 }
 
 void Uploader::upload(
@@ -94,6 +99,10 @@ void Uploader::uploadFile(
 	}
 	state->parts = int((state->size + kPartSize - 1) / kPartSize);
 	operation->result.total += state->size;
+	_inFlight = { };
+	_sessionsUsed = 0;
+	_nextSendAt = 0;
+	_paceRemainder = 0;
 	sendParts(state);
 }
 
@@ -103,6 +112,8 @@ void Uploader::sendParts(std::shared_ptr<File> file) {
 	}
 	if (file->next == file->parts && !file->pending) {
 		file->completed = true;
+		_nextTimer.cancel();
+		_waiting.reset();
 		const auto input = file->size > kBigFile
 			? MTPInputFile(MTP_inputFileBig(
 				MTP_long(file->id), MTP_int(file->parts), MTP_string(file->name)))
@@ -112,7 +123,22 @@ void Uploader::sendParts(std::shared_ptr<File> file) {
 		file->done(input);
 		return;
 	}
-	while (file->pending < 4 && file->next < file->parts) {
+	_waiting.reset();
+	const auto now = crl::now();
+	if (_nextSendAt > now) {
+		if (file->next < file->parts) {
+			_waiting = file;
+			_nextTimer.callOnce(_nextSendAt - now);
+		}
+		return;
+	} else if (now - _nextSendAt >= Limits::kPace) {
+		_nextSendAt = now; // don't save up a burst after a stall
+	}
+	while (file->next < file->parts) {
+		const auto session = chooseSession();
+		if (session < 0) {
+			break;
+		}
 		const auto part = file->next++;
 		const auto size = int(std::min(int64(kPartSize), file->size - int64(part) * kPartSize));
 		const auto bytes = file->bytes.isEmpty()
@@ -126,28 +152,60 @@ void Uploader::sendParts(std::shared_ptr<File> file) {
 			file->hash.addData(bytes);
 		}
 		++file->pending;
+		_inFlight[session] += size;
 		const auto done = Fn<void(const MTPBool &)>([=](const MTPBool &result) {
-			partDone(file, size, result);
+			partDone(file, session, size, result);
 		});
 		if (file->size > kBigFile) {
 			_client->rpc(file->operation, MTPupload_SaveBigFilePart(
 				MTP_long(file->id), MTP_int(part), MTP_int(file->parts), MTP_bytes(bytes)),
-				done, MTP::uploadDcId(0));
+				done, MTP::uploadDcId(session));
 		} else {
 			_client->rpc(file->operation, MTPupload_SaveFilePart(
 				MTP_long(file->id), MTP_int(part), MTP_bytes(bytes)),
-				done, MTP::uploadDcId(0));
+				done, MTP::uploadDcId(session));
+		}
+		_nextSendAt += Limits::kPace;
+		_paceRemainder += Limits::kPaceRemainder;
+		if (_paceRemainder >= Limits::kRequestsPerSecond) {
+			_paceRemainder -= Limits::kRequestsPerSecond;
+			_nextSendAt += crl::time(1);
+		}
+		if (_nextSendAt > crl::now()) {
+			break;
 		}
 	}
+	if (_nextSendAt > crl::now() && file->next < file->parts) {
+		_waiting = file;
+		_nextTimer.callOnce(_nextSendAt - crl::now());
+	}
+}
+
+int Uploader::chooseSession() {
+	auto result = -1;
+	for (auto i = 0; i != _sessionsUsed; ++i) {
+		if (_inFlight[i] < Limits::kMaxBytesPerSession
+			&& (result < 0 || _inFlight[i] < _inFlight[result])) {
+			result = i;
+		}
+	}
+	if (result < 0 && _sessionsUsed < int(Limits::kSessionsCount)) {
+		result = _sessionsUsed++;
+	}
+	return result;
 }
 
 void Uploader::partDone(
 		std::shared_ptr<File> file,
+		int session,
 		int size,
 		const MTPBool &result) {
 	if (result.type() != mtpc_boolTrue) {
 		_client->finish(file->operation, OperationState::Failed, { u"UPLOAD_PART_REJECTED"_q });
 		return;
+	}
+	if (session < _sessionsUsed) {
+		_inFlight[session] = std::max(_inFlight[session] - size, 0);
 	}
 	--file->pending;
 	file->uploaded += size;
