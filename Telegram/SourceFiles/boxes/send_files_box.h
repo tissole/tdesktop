@@ -124,6 +124,7 @@ struct SendFilesBoxDescriptor {
 	SendFilesConfirmed confirmed;
 	Fn<void()> cancelled;
 	FullReplyTo replyTo;
+	uint64 botForSend = 0;
 };
 
 class SendFilesBox : public Ui::BoxContent {
@@ -153,6 +154,7 @@ public:
 		_stashCallback = std::move(stash);
 	}
 	void setReplyTo(FullReplyTo replyTo);
+	void setBotForSend(uint64 bot);
 	void sendWithOptions(Api::SendOptions options);
 
 	[[nodiscard]] rpl::producer<TextWithTags> takeTextWithTagsRequests() const;
@@ -368,6 +370,7 @@ private:
 	std::unique_ptr<SendFiles::ReplyPillHeader> _replyHeader;
 	rpl::variable<int> _replyHeaderHeight = 0;
 	FullReplyTo _replyTo;
+	uint64 _botForSend = 0;
 
 	object_ptr<Ui::ScrollArea> _scroll;
 	QPointer<Ui::VerticalLayout> _inner;

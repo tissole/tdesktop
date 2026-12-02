@@ -703,7 +703,7 @@ void SendExistingDocument(
 		not_null<DocumentData*> document,
 		std::optional<MsgId> localMessageId,
 		PhotoData *videoCover) {
-	if (const auto bot = BotUse::Selected(message.action.history)) {
+	if (const auto bot = message.action.options.botUse) {
 		if (videoCover) {
 			BotUse::ShowSendError(
 				message.action.history,
@@ -800,7 +800,7 @@ void SendExistingPhoto(
 		MessageToSend &&message,
 		not_null<PhotoData*> photo,
 		std::optional<MsgId> localMessageId) {
-	if (const auto bot = BotUse::Selected(message.action.history)) {
+	if (const auto bot = message.action.options.botUse) {
 		if (!BotUse::SendExisting(bot, std::move(message),
 				photo, nullptr, localMessageId)) {
 			return;
@@ -971,7 +971,7 @@ bool SendDice(MessageToSend &message) {
 }
 
 void SendLocation(SendAction action, float64 lat, float64 lon) {
-	if (const auto bot = BotUse::Selected(action.history)) {
+	if (const auto bot = action.options.botUse) {
 		if (!BotUse::SendLocation(bot, action, lat, lon)) {
 			return;
 		}

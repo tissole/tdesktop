@@ -636,13 +636,6 @@ public:
 					topicRootId,
 					monoforumPeerId).value_or(0);
 				page = std::make_shared<RichPage>(*cloudDraft->richMessage);
-			} else {
-				draftBot = BotUse::Selected(history);
-				session->botUseChats().bindRichDraft(
-					history->peer->id,
-					topicRootId,
-					monoforumPeerId,
-					*draftBot);
 			}
 			composeThreadKey = composeKey;
 		}
@@ -876,7 +869,8 @@ private:
 	, _articleId(articleId)
 	, _composeAction(std::move(action))
 	, _botUse(bot.value_or((_mode == Mode::Compose && _composeAction)
-		? BotUse::Selected(_composeAction->history) : 0))
+		? _composeAction->options.botUse
+		: 0))
 	, _sendMenuDetails(std::move(sendMenuDetails))
 	, _composeOptions(std::move(composeOptions))
 	, _edited(std::move(edited))

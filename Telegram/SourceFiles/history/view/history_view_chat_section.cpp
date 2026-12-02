@@ -2164,6 +2164,9 @@ bool ChatWidget::confirmSendingFiles(
 		Api::SendType::Normal,
 		sendMenuDetails());
 	box->setReplyTo(_composeControls->replyingToMessage());
+	if (_peer->isMegagroup() || _peer->isBroadcast()) {
+		box->setBotForSend(BotUse::FirstReadyBot(&session()));
+	}
 	_sendFilesBox = box.data();
 
 	box->setConfirmedCallback(crl::guard(this, [=](
@@ -2423,7 +2426,9 @@ Api::SendAction ChatWidget::prepareSendAction(
 		}
 	}
 
-	result.options.sendAs = _composeControls->sendAsPeer();
+	result.options.sendAs = result.options.botUse
+		? nullptr
+		: _composeControls->sendAsPeer();
 	result.options.suggest = suggestOptions();
 	result.clearDraft = !Iv::Editor::IsComposeBoxOpen(
 		&session(),

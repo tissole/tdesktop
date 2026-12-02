@@ -10,7 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "base/unixtime.h"
 #include "bot_use/bot_use_manager.h"
-#include "bot_use/bot_use_sending.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
 #include "data/data_user.h"
@@ -92,15 +91,17 @@ void SendProgressManager::cancelTyping(not_null<History*> history) {
 void SendProgressManager::update(
 		not_null<History*> history,
 		SendProgressType type,
-		int progress) {
-	update(history, 0, type, progress);
+		int progress,
+		uint64 bot) {
+	update(history, 0, type, progress, bot);
 }
 
 void SendProgressManager::update(
 		not_null<History*> history,
 		MsgId topMsgId,
 		SendProgressType type,
-		int progress) {
+		int progress,
+		uint64 bot) {
 	const auto peer = history->peer;
 	if (peer->isSelf()
 		|| (peer->isChannel()
@@ -110,9 +111,9 @@ void SendProgressManager::update(
 	}
 
 	const auto doing = (progress >= 0);
-	const auto bot = BotUseSupports(type) ? BotUse::Selected(history) : 0;
-	const auto key = Key{ history, topMsgId, type, bot };
-	if (bot && _session->domain().botUse().option(
+	const auto botUse = BotUseSupports(type) ? bot : 0;
+	const auto key = Key{ history, topMsgId, type, botUse };
+	if (botUse && _session->domain().botUse().option(
 			BotUse::Settings::Option::DisableTypingStatus)) {
 		updated(key, false);
 		cancel(history, topMsgId, type);

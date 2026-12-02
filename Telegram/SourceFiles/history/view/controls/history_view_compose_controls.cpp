@@ -4899,6 +4899,9 @@ void ComposeControls::fireSendTextAsFile(
 		.confirmed = std::move(confirmed),
 		.cancelled = std::move(restoreText),
 		.replyTo = replyingToMessage(),
+		.botForSend = (peer->isMegagroup() || peer->isBroadcast())
+			? BotUse::FirstReadyBot(&session())
+			: 0,
 	}));
 }
 

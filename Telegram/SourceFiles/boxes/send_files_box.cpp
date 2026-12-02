@@ -793,6 +793,7 @@ SendFilesBox::SendFilesBox(QWidget*, SendFilesBoxDescriptor &&descriptor)
 	Ui::InputField::Mode::MultiLine,
 	tr::lng_photo_caption())
 , _prefilledCaptionText(std::move(descriptor.caption))
+, _botForSend(descriptor.botForSend)
 , _scroll(this, st::boxScroll)
 , _inner(
 	_scroll->setOwnedWidget(
@@ -850,6 +851,16 @@ void SendFilesBox::setReplyTo(FullReplyTo replyTo) {
 			updateControlsGeometry();
 		});
 	}, _replyHeader->lifetime());
+	if (_send) {
+		refreshButtons();
+	}
+}
+
+void SendFilesBox::setBotForSend(uint64 bot) {
+	if (_botForSend == bot) {
+		return;
+	}
+	_botForSend = bot;
 	if (_send) {
 		refreshButtons();
 	}
@@ -1326,6 +1337,15 @@ void SendFilesBox::refreshButtons() {
 		requestToTakeTextWithTags();
 		closeBox();
 	});
+	const auto canSendAsBot = _botForSend
+		&& (_sendType == Api::SendType::Normal)
+		&& !hasPrice()
+		&& !ranges::any_of(_list.files, &Ui::PreparedFile::ttlSeconds);
+	if (canSendAsBot) {
+		addButton(tr::lng_bot_use_send_as_bot(), [=] {
+			send(Api::SendOptions{ .botUse = _botForSend });
+		});
+	}
 	_addFile = addLeftButton(
 		tr::lng_stickers_featured_add(),
 		base::fn_delayed(st::historyAttach.ripple.hideDuration, this, [=] {

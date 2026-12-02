@@ -5,7 +5,6 @@
 
 #include <map>
 #include <optional>
-#include <rpl/event_stream.h>
 #include <rpl/lifetime.h>
 #include <set>
 #include <tuple>
@@ -18,13 +17,6 @@ namespace BotUse {
 
 class Manager;
 
-struct ChatChoice {
-	bool enabled = false;
-	BotId bot = 0;
-
-	friend bool operator==(ChatChoice, ChatChoice) = default;
-};
-
 class ChatState final {
 public:
 	ChatState() = default;
@@ -32,10 +24,6 @@ public:
 		not_null<Main::Session*> session,
 		not_null<Manager*> manager);
 
-	[[nodiscard]] ChatChoice choice(PeerId peer) const;
-	void choose(PeerId peer, BotId bot);
-	void clear(PeerId peer);
-	[[nodiscard]] rpl::producer<PeerId> changes() const;
 	[[nodiscard]] std::optional<std::vector<Data::ReactionId>> reactionChoices(
 		BotId bot,
 		FullMsgId message) const;
@@ -85,12 +73,10 @@ private:
 
 	Main::Session *_session = nullptr;
 	Manager *_manager = nullptr;
-	std::map<PeerId, ChatChoice> _choices;
 	std::map<std::pair<BotId, FullMsgId>, std::vector<Data::ReactionId>> _reactions;
 	std::map<PeerId, MembersCache> _members;
 	std::map<PeerId, PendingChat> _pending;
 	std::map<std::tuple<PeerId, MsgId, PeerId>, BotId> _richDraftBots;
-	rpl::event_stream<PeerId> _changes;
 	rpl::lifetime _lifetime;
 
 };

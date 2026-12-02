@@ -22,6 +22,7 @@
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
+#include "lang/lang_keys.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "mtproto/mtp_instance.h"
@@ -42,6 +43,21 @@ namespace {
 		}
 	}
 	return {};
+}
+
+[[nodiscard]] BotId AuthorBot(not_null<HistoryItem*> item) {
+	const auto from = item->from();
+	if (!from) {
+		return 0;
+	}
+	const auto fromId = from->id;
+	const auto &bots = item->history()->session().domain().botUse().bots();
+	for (const auto &info : bots) {
+		if (info.userId && peerFromUser(info.userId) == fromId) {
+			return info.id;
+		}
+	}
+	return 0;
 }
 
 [[nodiscard]] MessageFlags LocalFlags(const Api::SendAction &action) {
@@ -223,11 +239,19 @@ struct LocalUploadTarget {
 
 } // namespace
 
-BotId Selected(not_null<History*> history) {
-	const auto peer = history->peer;
-	const auto choice = history->session().botUseChats().choice(peer->id);
-	return choice.enabled && (peer->isMegagroup() || peer->isBroadcast())
-		? choice.bot : 0;
+BotId FirstReadyBot(not_null<Main::Session*> session) {
+	const auto usable = [](const BotInfo &info) {
+		return info.userId
+			&& info.state != State::Unconfigured
+			&& info.state != State::NeedsAuthentication
+			&& info.state != State::ConfigurationError;
+	};
+	for (const auto &info : session->domain().botUse().bots()) {
+		if (usable(info)) {
+			return info.id;
+		}
+	}
+	return 0;
 }
 
 bool CanEditAs(not_null<HistoryItem*> item, BotId bot) {
@@ -276,12 +300,12 @@ bool CanDeleteAs(not_null<HistoryItem*> item, BotId bot) {
 }
 
 BotId EditBot(not_null<HistoryItem*> item) {
-	const auto bot = Selected(item->history());
+	const auto bot = AuthorBot(item);
 	return CanEditAs(item, bot) ? bot : 0;
 }
 
 BotId DeleteBot(not_null<HistoryItem*> item) {
-	const auto bot = Selected(item->history());
+	const auto bot = AuthorBot(item);
 	return CanDeleteAs(item, bot) ? bot : 0;
 }
 
@@ -300,7 +324,7 @@ BotId RichEditBot(not_null<HistoryItem*> item) {
 		&& !item->isEditingMedia()
 		&& !IsAnchoredEphemeral(item)
 		&& item->paidType() == PaidPostType::None;
-	return writable ? Selected(item->history()) : 0;
+	return writable ? AuthorBot(item) : 0;
 }
 
 Error ValidateSend(BotId bot, const Api::SendAction &action) {
@@ -324,14 +348,34 @@ Error ValidateSend(BotId bot, const Api::SendAction &action) {
 	return SnapshotAction(action, snapshot);
 }
 
+[[nodiscard]] QString SendErrorText(
+		not_null<History*> history,
+		const Error &error) {
+	const auto &type = error.type;
+	if (type.isEmpty()) {
+		return u"BotUse send failed"_q;
+	}
+	if (type == u"CHANNEL_INVALID"_q
+		|| type == u"CHANNEL_UNAVAILABLE"_q
+		|| type == u"CHANNEL_PRIVATE"_q
+		|| type == u"PEER_ID_INVALID"_q
+		|| type == u"USER_BANNED_IN_CHANNEL"_q) {
+		return history->peer->isBroadcast()
+			? tr::lng_bot_use_not_admin(tr::now)
+			: tr::lng_bot_use_not_member(tr::now);
+	} else if (type == u"CHAT_WRITE_FORBIDDEN"_q
+		|| type == u"CHAT_ADMIN_REQUIRED"_q) {
+		return tr::lng_bot_use_not_allowed(tr::now);
+	}
+	return type;
+}
+
 void ShowSendError(not_null<History*> history, const Error &error) {
 	if (error.silent()) {
 		return;
 	}
 	if (const auto window = history->session().tryResolveWindow(history->peer)) {
-		window->showToast(error.type.isEmpty()
-			? u"BotUse send failed"_q
-			: error.type);
+		window->showToast(SendErrorText(history, error));
 	}
 }
 

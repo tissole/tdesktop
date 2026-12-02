@@ -1698,6 +1698,9 @@ void HistoryWidget::sendTextAsFile(
 		Api::SendType::Normal,
 		sendMenuDetails());
 	box->setReplyTo(replyTo());
+	if (_peer->isMegagroup() || _peer->isBroadcast()) {
+		box->setBotForSend(BotUse::FirstReadyBot(&session()));
+	}
 	box->setConfirmedCallback(crl::guard(this, [=](
 			std::shared_ptr<Ui::PreparedBundle> bundle,
 			Api::SendOptions options,
@@ -6268,10 +6271,10 @@ Api::SendAction HistoryWidget::prepareSendAction(
 	}
 
 	result.options.suggest = suggestOptions();
-	result.options.sendAs = _sendAs
-		? _history->session().sendAsPeers().resolveChosen(
-			_history->peer).get()
-		: nullptr;
+	result.options.sendAs = (result.options.botUse || !_sendAs)
+		? nullptr
+		: _history->session().sendAsPeers().resolveChosen(
+			_history->peer).get();
 	result.clearDraft = !isComposeBoxOpen();
 	return result;
 }
@@ -8559,6 +8562,9 @@ bool HistoryWidget::confirmSendingFiles(
 		Api::SendType::Normal,
 		sendMenuDetails());
 	box->setReplyTo(replyTo());
+	if (_peer->isMegagroup() || _peer->isBroadcast()) {
+		box->setBotForSend(BotUse::FirstReadyBot(&session()));
+	}
 	_sendFilesBox = box.data();
 	_field->setTextWithTags({});
 	box->setConfirmedCallback(crl::guard(this, [=](

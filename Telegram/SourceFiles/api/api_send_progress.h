@@ -58,12 +58,14 @@ public:
 	void update(
 		not_null<History*> history,
 		SendProgressType type,
-		int progress = 0);
+		int progress = 0,
+		uint64 bot = 0);
 	void update(
 		not_null<History*> history,
 		MsgId topMsgId,
 		SendProgressType type,
-		int progress = 0);
+		int progress = 0,
+		uint64 bot = 0);
 	void cancel(
 		not_null<History*> history,
 		MsgId topMsgId,

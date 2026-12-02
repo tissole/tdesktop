@@ -581,6 +581,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_bot_use_busy" = "BotUse is busy. Try again after the current operation finishes.";
 "lng_bot_use_store_error" = "BotUse could not save its encrypted data.";
 "lng_bot_use_error" = "BotUse error: {error}";
+"lng_bot_use_send_as_bot" = "Send as bot";
+"lng_bot_use_not_admin" = "The bot is not an admin in this channel.";
+"lng_bot_use_not_member" = "The bot is not a member of this chat.";
+"lng_bot_use_not_allowed" = "The bot is not allowed to post in this chat.";
 
 "lng_bio_placeholder" = "Bio";
 

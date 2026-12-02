@@ -269,7 +269,7 @@ void ShowChannelsLimitBox(not_null<PeerData*> peer) {
 		action.options,
 		action.replyTo,
 		action.replaceMediaOf);
-	result.botUse = BotUse::Selected(action.history);
+	result.botUse = action.options.botUse;
 	return result;
 }
 
@@ -6225,7 +6225,7 @@ void ApiWrap::sendSharedContact(
 		UserId userId,
 		const SendAction &action,
 		Fn<void(bool)> done) {
-	if (BotUse::Selected(action.history)) {
+	if (action.options.botUse) {
 		BotUse::ShowSendError(action.history, { u"UNSUPPORTED_MEDIA"_q });
 		if (done) { done(false); }
 		return;
@@ -6774,7 +6774,7 @@ void ApiWrap::sendMessage(
 		MessageToSend &&message,
 		std::optional<MsgId> localMessageId) {
 	const auto history = message.action.history;
-	if (const auto bot = BotUse::Selected(history)) {
+	if (const auto bot = message.action.options.botUse) {
 		if (!BotUse::SendText(bot, std::move(message), localMessageId)) {
 			return;
 		}
@@ -7137,7 +7137,7 @@ void ApiWrap::sendInlineResult(
 		SendAction action,
 		std::optional<MsgId> localMessageId,
 		Fn<void(bool)> done) {
-	if (BotUse::Selected(action.history)) {
+	if (action.options.botUse) {
 		BotUse::ShowSendError(action.history, { u"UNSUPPORTED_MEDIA"_q });
 		if (done) { done(false); }
 		return;

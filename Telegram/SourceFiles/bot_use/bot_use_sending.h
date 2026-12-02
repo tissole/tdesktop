@@ -12,7 +12,7 @@ class Session;
 
 namespace BotUse {
 
-[[nodiscard]] BotId Selected(not_null<History*> history);
+[[nodiscard]] BotId FirstReadyBot(not_null<Main::Session*> session);
 [[nodiscard]] BotId EditBot(not_null<HistoryItem*> item);
 [[nodiscard]] BotId DeleteBot(not_null<HistoryItem*> item);
 [[nodiscard]] bool CanEditAs(not_null<HistoryItem*> item, BotId bot);

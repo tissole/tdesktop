@@ -13,25 +13,6 @@ namespace {
 
 constexpr auto kMembersCacheDuration = 5 * crl::time(60 * 1000);
 
-void ClearDraftNoForwards(
-		not_null<Main::Session*> session,
-		PeerId peer) {
-	const auto history = session->data().historyLoaded(peer);
-	if (!history) {
-		return;
-	}
-	auto empty = std::vector<Data::DraftKey>();
-	for (const auto &[key, draft] : history->draftsMap()) {
-		draft->noForwards = false;
-		if (Data::DraftIsNull(draft.get())) {
-			empty.push_back(key);
-		}
-	}
-	for (const auto key : empty) {
-		history->clearDraft(key);
-	}
-}
-
 } // namespace
 
 void ChatState::bind(
@@ -53,30 +34,6 @@ void ChatState::bind(
 		invalidateMembers(update.peer->id);
 	}, _lifetime);
 	prune();
-}
-
-ChatChoice ChatState::choice(PeerId peer) const {
-	const auto i = _choices.find(peer);
-	return (i == end(_choices)) ? ChatChoice() : i->second;
-}
-
-void ChatState::choose(PeerId peer, BotId bot) {
-	if (!bot || choice(peer) == ChatChoice{ true, bot }) {
-		return;
-	}
-	_choices[peer] = { true, bot };
-	_changes.fire_copy(peer);
-}
-
-void ChatState::clear(PeerId peer) {
-	if (_choices.erase(peer)) {
-		ClearDraftNoForwards(_session, peer);
-		_changes.fire_copy(peer);
-	}
-}
-
-rpl::producer<PeerId> ChatState::changes() const {
-	return _changes.events();
 }
 
 std::optional<std::vector<Data::ReactionId>> ChatState::reactionChoices(
@@ -239,15 +196,15 @@ void ChatState::clearRichDraft(
 
 void ChatState::prune() {
 	const auto bots = _manager->bots();
-	for (auto i = _choices.begin(); i != _choices.end();) {
-		if (ranges::contains(bots, i->second.bot, &BotInfo::id)) {
-			++i;
-		} else {
-			const auto peer = i->first;
-			i = _choices.erase(i);
-			ClearDraftNoForwards(_session, peer);
-			_changes.fire_copy(peer);
-		}
+	for (auto i = _reactions.begin(); i != _reactions.end();) {
+		i = ranges::contains(bots, i->first.first, &BotInfo::id)
+			? std::next(i)
+			: _reactions.erase(i);
+	}
+	for (auto i = _richDraftBots.begin(); i != _richDraftBots.end();) {
+		i = ranges::contains(bots, i->second, &BotInfo::id)
+			? std::next(i)
+			: _richDraftBots.erase(i);
 	}
 }
 
