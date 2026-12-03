@@ -30,8 +30,14 @@ constexpr auto kSecondsInYear = 365 * 24 * 60 * 60; // 31536000
 	const auto GB = MB * 1024.0;
 	const auto TB = GB * 1024.0;
 
-	auto formatValue = [](double val, int precision) {
+	// A live count is printed in whole units, so no fractional digit appears
+	// and the line's width only changes when the count passes a decade.
+	const auto progressing = (ready < total);
+	auto formatValue = [](double val, int precision, bool compact) {
 		auto result = QLocale().toString(val, 'f', precision);
+		if (!compact) {
+			return result;
+		}
 		const auto zero = QLocale().zeroDigit();
 		const auto sep = QLocale().decimalPoint();
 		if (result.contains(sep)) {
@@ -43,20 +49,36 @@ constexpr auto kSecondsInYear = 365 * 24 * 60 * 60; // 31536000
 
 	QString readyStr, totalStr, mb;
 	if (total >= TB) {
-		readyStr = formatValue(double(ready) / TB, 3);
-		totalStr = formatValue(double(total) / TB, 3);
+		totalStr = formatValue(double(total) / TB, 3, true);
+		readyStr = !progressing
+			? formatValue(double(ready) / TB, 3, true)
+			: formatValue(double(ready) / GB, 0, false)
+				+ u" "_q
+				+ tr::lng_size_gigabytes(tr::now);
 		mb = u"TB"_q;
 	} else if (total >= GB) {
-		readyStr = formatValue(double(ready) / GB, 2);
-		totalStr = formatValue(double(total) / GB, 2);
+		totalStr = formatValue(double(total) / GB, 2, true);
+		readyStr = !progressing
+			? formatValue(double(ready) / GB, 2, true)
+			: formatValue(double(ready) / MB, 0, false)
+				+ u" "_q
+				+ tr::lng_size_megabytes(tr::now);
 		mb = tr::lng_size_gigabytes(tr::now);
 	} else if (total >= MB) {
-		readyStr = formatValue(double(ready) / MB, 1);
-		totalStr = formatValue(double(total) / MB, 1);
+		const auto precision = progressing ? 0 : 1;
+		readyStr = formatValue(
+			double(ready) / MB,
+			precision,
+			!progressing);
+		totalStr = formatValue(double(total) / MB, 1, true);
 		mb = tr::lng_size_megabytes(tr::now);
 	} else if (total >= KB) {
-		readyStr = formatValue(double(ready) / KB, 1);
-		totalStr = formatValue(double(total) / KB, 1);
+		const auto precision = progressing ? 0 : 1;
+		readyStr = formatValue(
+			double(ready) / KB,
+			precision,
+			!progressing);
+		totalStr = formatValue(double(total) / KB, 1, true);
 		mb = tr::lng_size_kilobytes(tr::now);
 	} else {
 		readyStr = QLocale().toString(ready);

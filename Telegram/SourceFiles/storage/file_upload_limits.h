@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <crl/crl_time.h>
 
+#include <cstdint>
+
 namespace Storage::UploadLimits {
 
 // Total part requests per second for free accounts, across all sessions:
@@ -21,5 +23,24 @@ constexpr auto kPaceRemainder = 1000 % kRequestsPerSecond;
 
 constexpr auto kSessionsCount = 8;
 constexpr auto kMaxBytesPerSession = 1024 * 1024;
+
+// Resume snapshots, whichever comes first: bounds what a crash re-uploads.
+constexpr auto kResumeSaveProgress = 32 * 1024 * 1024;
+constexpr auto kResumeSaveInterval = crl::time(2000);
+
+// The progress text is printed in whole units, so refresh it per unit.
+[[nodiscard]] constexpr std::int64_t ProgressUiStep(std::int64_t total) {
+	constexpr auto kKb = std::int64_t(1024);
+	constexpr auto kMb = kKb * 1024;
+	constexpr auto kGb = kMb * 1024;
+	if (total >= kGb * 1024) {
+		return kGb;
+	} else if (total >= kMb) {
+		return kMb;
+	} else if (total >= kKb) {
+		return kKb;
+	}
+	return 1;
+}
 
 } // namespace Storage::UploadLimits

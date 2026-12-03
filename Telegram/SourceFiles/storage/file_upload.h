@@ -215,6 +215,21 @@ public:
 	};
 	[[nodiscard]] const std::vector<FinishedUpload> &finishedUploadList() const;
 
+	struct ExternalUpload {
+		FullMsgId itemId;
+		QString name;
+		QString path;
+		int64 total = 0;
+		int64 offset = 0;
+		bool paused = false;
+		uint64 batchId = 0;
+		Fn<void()> cancel;
+	};
+	void setExternalUpload(ExternalUpload info);
+	void updateExternalUpload(FullMsgId itemId, int64 offset);
+	void setExternalUploadCancel(FullMsgId itemId, Fn<void()> cancel);
+	void removeExternalUpload(FullMsgId itemId);
+
 private:
 	struct Entry;
 	struct Request;
@@ -320,6 +335,7 @@ private:
 	const not_null<ApiWrap*> _api;
 
 	std::vector<Entry> _queue;
+	std::vector<ExternalUpload> _externalUploads;
 	base::flat_set<FullMsgId> _finishedUploads;
 	std::vector<FinishedUpload> _finishedUploadsList;
 	base::flat_map<FullMsgId, FinishedUpload> _awaitingFinishedUploads;
@@ -369,6 +385,7 @@ private:
 
 	bool _paused = false;
 	crl::time _lastResumeSave = 0;
+	int64 _lastResumeSavedSent = 0;
 
 	rpl::lifetime _lifetime;
 

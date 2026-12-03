@@ -99,6 +99,7 @@ private:
 	Text::String _title;
 	Text::String _info;
 	RadialAnimation _radial;
+	int64 _lastUploadSize = 0;
 
 };
 

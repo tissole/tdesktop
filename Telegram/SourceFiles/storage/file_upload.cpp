@@ -38,7 +38,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/mime_type.h"
 #include "core/enhanced_settings.h"
 #include "enhanced_forward.h"
-#include "data/data_file_hash.h"
 #include "data/data_download_manager.h"
 #include "media/media_video_encode.h"
 #include "platform/platform_file_utilities.h"
@@ -110,7 +109,6 @@ constexpr auto kSlowRequestThreshold = 8 * crl::time(1000);
 // Request is 'fast' if it was done in less than 1s and
 // (it-s size + queued before size) >= 512kb.
 constexpr auto kAcceptAsFastIfTotalAtLeast = 512 * 1024;
-constexpr auto kResumeSaveInterval = 10 * crl::time(1000);
 
 [[nodiscard]] const char *ThumbnailFormat(const QString &mime) {
 	return Core::IsMimeSticker(mime) ? "WEBP" : "JPG";
@@ -160,6 +158,8 @@ struct Uploader::Entry {
 	// Per-item pause: paused entries are skipped by the send loop and stay
 	// visible in the Uploads tab until the user resumes them explicitly.
 	bool paused = false;
+
+	int64 lastProgressUiStep = -1;
 };
 
 struct Uploader::Request {
@@ -420,10 +420,7 @@ FullMsgId Uploader::currentUploadId() const {
 bool Uploader::checkUploadDuplicate(
 		FullMsgId itemId,
 		const std::shared_ptr<FilePrepareResult> &file) {
-	const auto typeOk = (file->type == SendMediaType::File
-		|| file->type == SendMediaType::ThemeFile
-		|| file->type == SendMediaType::Photo);
-	if (!typeOk) {
+	if (!IsDedupUploadType(file->type)) {
 		return false;
 	}
 	const auto batch = file->batch;
@@ -431,20 +428,7 @@ bool Uploader::checkUploadDuplicate(
 	const auto dedupOff = !GetEnhancedBool("prevent_upload_duplicates");
 	const auto allPeers = !dedupOff;
 	const auto isPhoto = (file->type == SendMediaType::Photo);
-	auto hash = QByteArray();
-	if (file->type == SendMediaType::Photo) {
-		// Photos are re-encoded locally before upload, so dedup must hash the
-		// encoded bytes that are actually submitted - photoThumbs['y'] holds
-		// exactly those bytes and is deterministic for an identical source.
-		if (const auto it = file->photoThumbs.find('y');
-			it != end(file->photoThumbs)) {
-			hash = Data::ContentFingerprint(it->second.bytes);
-		} else {
-			hash = Data::FileFingerprint(file->filepath, file->filesize);
-		}
-	} else {
-		hash = Data::FileFingerprint(file->filepath, file->filesize);
-	}
+	const auto hash = DedupUploadHash(*file);
 	if (hash.isEmpty()) {
 		return false;
 	}
@@ -1316,10 +1300,28 @@ void Uploader::maybeSend() {
 }
 
 void Uploader::cancel(FullMsgId itemId) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i != end(_externalUploads)) {
+		auto cancel = std::move(i->cancel);
+		_externalUploads.erase(i);
+		_documentFailed.fire_copy(itemId);
+		notifyListChanged();
+		if (cancel) {
+			cancel();
+		}
+		return;
+	}
 	failed(itemId);
 }
 
 void Uploader::cancelAll() {
+	auto external = base::take(_externalUploads);
+	for (const auto &entry : external) {
+		_documentFailed.fire_copy(entry.itemId);
+	}
 	while (!_queue.empty()) {
 		failed(_queue.front().itemId);
 	}
@@ -1328,6 +1330,11 @@ void Uploader::cancelAll() {
 	unpause();
 	_paused = false;
 	notifyListChanged();
+	for (const auto &entry : external) {
+		if (entry.cancel) {
+			entry.cancel();
+		}
+	}
 }
 
 void Uploader::pause(FullMsgId itemId) {
@@ -1447,6 +1454,29 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 	}
 	saveResumeState();
 
+	if (request.nonPremiumDelayed) {
+		_nonPremiumDelays.fire_copy(itemId);
+	}
+
+	const auto step = UploadLimits::ProgressUiStep(
+		(entry.file->type == SendMediaType::Photo)
+			? entry.file->partssize
+			: entry.file->filesize);
+	const auto shown = (request.docPart
+		? entry.docSentSize
+		: entry.sentSize) / step;
+	const auto finalPart = request.docPart
+		? (entry.docPartsWaiting <= 0)
+		: (entry.partsWaiting <= 0);
+	if (!finalPart && shown == entry.lastProgressUiStep) {
+		if (!_queue.empty()) {
+			maybeFinishFront();
+		}
+		maybeSend();
+		return;
+	}
+	entry.lastProgressUiStep = shown;
+
 	auto totalSent = int64(0);
 	auto totalSize = int64(0);
 	for (const auto &e : _queue) {
@@ -1500,8 +1530,8 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 			.size = entry.file->partssize,
 		});
 	}
-	if (request.nonPremiumDelayed) {
-		_nonPremiumDelays.fire_copy(itemId);
+	if (const auto item = session().data().message(itemId)) {
+		session().data().requestItemRepaint(item);
 	}
 
 	if (!_queue.empty()) {
@@ -1711,9 +1741,7 @@ void Uploader::finishEntry(std::vector<Entry>::iterator i) {
 		});
 	}
 
-	if (entry.file->type == SendMediaType::File
-		|| entry.file->type == SendMediaType::ThemeFile
-		|| entry.file->type == SendMediaType::Photo) {
+	if (IsDedupUploadType(entry.file->type)) {
 		const auto it = _uploadPendingByItem.find(entry.itemId);
 		if (it != _uploadPendingByItem.end()) {
 			const auto pending = it.value();
@@ -1945,10 +1973,20 @@ void Uploader::commitFinishedUpload(FinishedUpload &&upload) {
 
 void Uploader::saveResumeState(bool force) {
 	const auto now = crl::now();
-	if (!force && (now - _lastResumeSave) < kResumeSaveInterval) {
+	auto sent = int64(0);
+	for (const auto &entry : _queue) {
+		sent += entry.docSentSize + entry.sentSize;
+	}
+	if (sent < _lastResumeSavedSent) {
+		_lastResumeSavedSent = sent;
+	}
+	if (!force
+		&& (now - _lastResumeSave) < UploadLimits::kResumeSaveInterval
+		&& (sent - _lastResumeSavedSent) < UploadLimits::kResumeSaveProgress) {
 		return;
 	}
 	_lastResumeSave = now;
+	_lastResumeSavedSent = sent;
 	auto &db = Core::App().downloadManager().dedupDb();
 	for (const auto &entry : _queue) {
 		if (!entry.file || entry.file->filepath.isEmpty()
@@ -2016,15 +2054,18 @@ rpl::producer<UploadFileProgress> Uploader::uploadProgressValue() const {
 }
 
 bool Uploader::anyUploads() const {
-	return !_queue.empty();
+	return !_queue.empty() || !_externalUploads.empty();
 }
 
 bool Uploader::anyUploadsPaused() const {
-	return ranges::any_of(_queue, &Entry::paused);
+	return ranges::any_of(_queue, &Entry::paused)
+		|| ranges::any_of(_externalUploads, &ExternalUpload::paused);
 }
 
 bool Uploader::anyActiveUploads() const {
 	return ranges::any_of(_queue, [](const Entry &entry) {
+		return !entry.paused;
+	}) || ranges::any_of(_externalUploads, [](const ExternalUpload &entry) {
 		return !entry.paused;
 	});
 }
@@ -2034,7 +2075,7 @@ bool Uploader::isPaused() const {
 }
 
 int Uploader::queueSize() const {
-	return int(_queue.size());
+	return int(_queue.size() + _externalUploads.size());
 }
 
 bool Uploader::wasUploaded(FullMsgId itemId) const {
@@ -2154,7 +2195,7 @@ void Uploader::deleteAllFinishedUploads() {
 
 std::vector<Uploader::UiUploadInfo> Uploader::activeUploads() const {
 	auto result = std::vector<UiUploadInfo>();
-	result.reserve(_queue.size());
+	result.reserve(_queue.size() + _externalUploads.size());
 	for (const auto &entry : _queue) {
 		auto info = UiUploadInfo();
 		info.itemId = entry.itemId;
@@ -2167,7 +2208,71 @@ std::vector<Uploader::UiUploadInfo> Uploader::activeUploads() const {
 		info.paused = entry.paused;
 		result.push_back(std::move(info));
 	}
+	for (const auto &entry : _externalUploads) {
+		result.push_back({
+			.itemId = entry.itemId,
+			.filename = entry.path.isEmpty() ? entry.name : entry.path,
+			.total = entry.total,
+			.offset = entry.offset,
+			.paused = entry.paused,
+			.batchId = entry.batchId,
+		});
+	}
 	return result;
+}
+
+void Uploader::setExternalUpload(ExternalUpload info) {
+	const auto i = ranges::find(
+		_externalUploads,
+		info.itemId,
+		&ExternalUpload::itemId);
+	if (i != end(_externalUploads)) {
+		*i = std::move(info);
+	} else {
+		_externalUploads.push_back(std::move(info));
+	}
+	notifyListChanged();
+}
+
+void Uploader::updateExternalUpload(FullMsgId itemId, int64 offset) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i == end(_externalUploads)) {
+		return;
+	}
+	i->offset = offset;
+	_uploadProgress = UploadFileProgress{
+		.fullId = itemId,
+		.offset = offset,
+		.size = i->total,
+		.partSize = 0,
+	};
+}
+
+void Uploader::setExternalUploadCancel(
+		FullMsgId itemId,
+		Fn<void()> cancel) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i != end(_externalUploads)) {
+		i->cancel = std::move(cancel);
+	}
+}
+
+void Uploader::removeExternalUpload(FullMsgId itemId) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i == end(_externalUploads)) {
+		return;
+	}
+	_externalUploads.erase(i);
+	notifyListChanged();
 }
 
 std::vector<Uploader::UiPendingUpload> Uploader::pendingUploads() const {
@@ -2192,6 +2297,15 @@ std::vector<Uploader::UiPendingUpload> Uploader::pendingUploads() const {
 
 QString Uploader::firstUploadName() const {
 	auto fallback = QString();
+	const auto consider = [&](const QString &name, bool started) {
+		if (name.isEmpty()) {
+			return false;
+		}
+		if (fallback.isEmpty()) {
+			fallback = name;
+		}
+		return started;
+	};
 	for (const auto &entry : _queue) {
 		const auto &file = entry.file;
 		if (!file || EnhancedForward::isEnhancedUpload(entry.itemId)) {
@@ -2200,14 +2314,13 @@ QString Uploader::firstUploadName() const {
 		const auto name = !file->filename.isEmpty()
 			? file->filename
 			: QFileInfo(file->filepath).fileName();
-		if (name.isEmpty()) {
-			continue;
-		}
-		if (fallback.isEmpty()) {
-			fallback = name;
-		}
-		if ((entry.docSentSize + entry.sentSize) > 0) {
+		if (consider(name, (entry.docSentSize + entry.sentSize) > 0)) {
 			return name;
+		}
+	}
+	for (const auto &entry : _externalUploads) {
+		if (consider(entry.name, entry.offset > 0)) {
+			return entry.name;
 		}
 	}
 	return fallback;

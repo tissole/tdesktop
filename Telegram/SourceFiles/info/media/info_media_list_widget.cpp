@@ -576,9 +576,16 @@ void ListWidget::subscribeToSession(
 
 	session->data().itemDataChanges(
 	) | rpl::on_next([=](not_null<HistoryItem*> item) {
-		if (const auto found = findItemByItem(item)) {
-			found->layout->itemDataChanged();
+		if (!_provider->isPossiblyMyItem(item)) {
+			return;
 		}
+		const auto sectionIt = findSectionByItem(item);
+		if (sectionIt == _sections.end()) {
+			return;
+		}
+		sectionIt->forEachItemLayout(item, [&](not_null<BaseLayout*> layout) {
+			layout->itemDataChanged();
+		});
 	}, lifetime);
 }
 
@@ -1023,10 +1030,19 @@ void ListWidget::itemLayoutChanged(
 }
 
 void ListWidget::repaintItem(const HistoryItem *item) {
-	if (const auto found = findItemByItem(item)) {
-		_rowsScrollCache.invalidate(GetLayoutCacheKey(found->layout));
-		repaintItem(found->geometry);
+	if (!item || !_provider->isPossiblyMyItem(item)) {
+		return;
 	}
+	const auto sectionIt = findSectionByItem(item);
+	if (sectionIt == _sections.end()) {
+		return;
+	}
+	sectionIt->forEachItemLayout(item, [&](not_null<BaseLayout*> layout) {
+		_rowsScrollCache.invalidate(GetLayoutCacheKey(layout));
+		repaintItem(foundItemInSection(
+			sectionIt->findItemDetails(layout),
+			*sectionIt).geometry);
+	});
 }
 
 void ListWidget::repaintItem(const BaseLayout *item) {

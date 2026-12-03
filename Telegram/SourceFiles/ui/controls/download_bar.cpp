@@ -191,16 +191,23 @@ void DownloadBar::refreshIcon() {
 
 void DownloadBar::refreshInfo(const DownloadBarProgress &progress) {
 	auto text = QString();
-	const auto effectiveUploadReady = progress.uploadReady
-		? progress.uploadReady
-		: (_content.uploadCount > 1
-			? _content.uploadReady
-			: _content.uploadSingleReady);
-	const auto effectiveUploadTotal = progress.uploadTotal
-		? progress.uploadTotal
-		: (_content.uploadCount > 1
-			? _content.uploadTotal
-			: _content.uploadSingleTotal);
+	const auto effectiveUploadReady = (_content.uploadCount > 1)
+		? _content.uploadReady
+		: _content.uploadSingleReady;
+	const auto effectiveUploadTotal = (_content.uploadCount > 1)
+		? _content.uploadTotal
+		: _content.uploadSingleTotal;
+	const auto liveUploadReady = (effectiveUploadTotal > 0)
+		? effectiveUploadReady
+		: _content.uploadReady;
+	const auto liveUploadTotal = (effectiveUploadTotal > 0)
+		? effectiveUploadTotal
+		: _content.uploadTotal;
+	if (liveUploadTotal > 0 && liveUploadReady > 0) {
+		_lastUploadSize = liveUploadTotal;
+	} else if (_content.uploadCount == 0) {
+		_lastUploadSize = 0;
+	}
 	const auto effectiveReady = progress.ready;
 	const auto effectiveTotal = progress.total;
 	const auto efReady = progress.efReady;
@@ -216,10 +223,17 @@ void DownloadBar::refreshInfo(const DownloadBarProgress &progress) {
 		text = FormatDownloadText(efReady, efReady);
 	} else if (effectiveReady < effectiveTotal) {
 		text = FormatDownloadText(effectiveReady, effectiveTotal);
-	} else if (effectiveUploadReady < effectiveUploadTotal) {
-		text = FormatDownloadText(effectiveUploadReady, effectiveUploadTotal);
-	} else if (_content.uploadCount == 1 && _content.uploadReady < _content.uploadTotal) {
-		text = FormatDownloadText(_content.uploadReady, _content.uploadTotal);
+	} else if (liveUploadReady < liveUploadTotal) {
+		text = FormatDownloadText(liveUploadReady, liveUploadTotal);
+	} else if (_content.uploadCount > 0
+		&& (_content.uploadDone < _content.uploadCount
+			|| _content.keepVisible)) {
+		const auto total = (liveUploadTotal > 0)
+			? liveUploadTotal
+			: _lastUploadSize;
+		if (total > 0) {
+			text = FormatDownloadText(total, total);
+		}
 	}
 	// Duplicates belong on the second row: the first row can ellide a long
 	// file name and hide them. They follow the byte progress when there is
@@ -438,7 +452,9 @@ float64 DownloadBar::computeProgress() const {
 
 void DownloadBar::radialAnimationCallback(crl::time now) {
 	const auto finished = (_content.done == _content.count)
-		&& (_content.efDone == _content.efCount);
+		&& (_content.uploadDone == _content.uploadCount)
+		&& (_content.efDone == _content.efCount)
+		&& (_content.nfCount == 0 || _content.nfDone >= _content.nfCount);
 	const auto updated = _radial.update(computeProgress(), finished, now);
 	if (!anim::Disabled() || updated) {
 		const auto button = _button.entity();

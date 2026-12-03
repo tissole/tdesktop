@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/flat_map.h"
 #include "info/media/info_media_common.h"
 #include "layout/layout_mosaic.h"
 #include "ui/text/text.h"
@@ -43,6 +44,25 @@ public:
 	[[nodiscard]] ListFoundItem findItemDetails(
 		not_null<BaseLayout*> item) const;
 	[[nodiscard]] ListFoundItem findItemByPoint(QPoint point) const;
+
+	template <typename Callback>
+	void forEachItemLayout(
+			not_null<const HistoryItem*> item,
+			Callback &&callback) const {
+		const auto i = _byItem.findFirst(item);
+		if (i == _byItem.end()) {
+			return;
+		}
+		if (_byItem.count(item) == 1) {
+			callback(i->second);
+			return;
+		}
+		for (const auto &layout : _items) {
+			if (layout->getItem() == item) {
+				callback(layout);
+			}
+		}
+	}
 
 	using Items = std::vector<not_null<BaseLayout*>>;
 	const Items &items() const;
@@ -81,7 +101,7 @@ private:
 	bool _hasFloatingHeader = false;
 	Ui::Text::String _header;
 	Items _items;
-	base::flat_map<
+	base::flat_multi_map<
 		not_null<const HistoryItem*>,
 		not_null<BaseLayout*>> _byItem;
 	int _itemsLeft = 0;

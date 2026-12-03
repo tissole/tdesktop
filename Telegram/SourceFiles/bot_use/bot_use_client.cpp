@@ -250,6 +250,7 @@ void Client::authorized(const Op &operation, const MTPUser &user, Fn<void()> don
 	_record.info.userId = id;
 	_record.info.name = qs(data.vfirst_name().value_or_empty());
 	_record.info.username = qs(data.vusername().value_or_empty());
+	_record.info.premium = data.is_premium();
 	_record.info.state = State::Ready;
 	_record.info.error = {};
 	_ready = true;

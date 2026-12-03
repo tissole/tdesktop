@@ -5351,17 +5351,6 @@ rpl::producer<Ui::DownloadBarContent> MakeDownloadBarContent() {
 				Info::Downloads::SetLastActivityTab(
 					Info::Downloads::Tab::Downloads);
 			}
-			static auto loggedName = QString();
-			static auto loggedCount = -1;
-			static auto loggedDone = -1;
-			if (content.count > 0
-				&& (content.singleName.text != loggedName
-					|| content.count != loggedCount
-					|| content.done != loggedDone)) {
-				loggedName = content.singleName.text;
-				loggedCount = content.count;
-				loggedDone = content.done;
-			}
 			consumer.put_next(std::move(content));
 		};
 		state->push = [=] {
@@ -5560,58 +5549,45 @@ rpl::producer<Ui::DownloadBarContent> MakeUploadBarContent() {
 			if (!content.uploadCount) {
 				content.uploadCount = totalPending;
 			}
-		auto jobTotal = 0;
-		auto jobDone = 0;
-		for (const auto &account : Core::App().domain().orderedAccounts()) {
-			const auto session = account->maybeSession();
-			if (!session) continue;
-			jobTotal += session->uploader().jobTotal();
-			jobDone += session->uploader().jobDone();
-		}
-		const auto [ulBatchTotal, ulBatchDone, ulBatchSkipped]
-			= Core::App().downloadManager().uploadBatchTotals();
-		if (jobTotal > 0
-			&& (totalQueue > 0 || totalPending > 0 || ulBatchTotal > 0)) {
-			content.uploadCount = jobTotal;
-			content.uploadDone = jobDone;
-		}
-		if (content.uploadCount == 1) {
-			auto name = totalQueue
-				? firstActiveName
-				: firstPendingName;
-			if (name.isEmpty()) {
-				name = Core::App().downloadManager().singleUlBatchName();
+			auto jobTotal = 0;
+			auto jobDone = 0;
+			for (const auto &account : Core::App().domain().orderedAccounts()) {
+				const auto session = account->maybeSession();
+				if (!session) continue;
+				jobTotal += session->uploader().jobTotal();
+				jobDone += session->uploader().jobDone();
 			}
-			content.singleUploadName = name.isEmpty()
-				? TextWithEntities()
-				: tr::marked(name);
-		} else if (content.uploadCount > 1) {
-			auto name = totalQueue
-				? firstActiveName
-				: firstPendingName;
-			if (name.isEmpty()) {
-				name = Core::App().downloadManager().lastUlBatchName();
+			const auto [ulBatchTotal, ulBatchDone, ulBatchSkipped]
+				= Core::App().downloadManager().uploadBatchTotals();
+			if (jobTotal > 0
+				&& (totalQueue > 0 || totalPending > 0 || ulBatchTotal > 0)) {
+				content.uploadCount = jobTotal;
+				content.uploadDone = jobDone;
 			}
-			if (!name.isEmpty()) {
-				content.singleUploadName = tr::marked(name);
+			if (content.uploadCount == 1) {
+				auto name = totalQueue
+					? firstActiveName
+					: firstPendingName;
+				if (name.isEmpty()) {
+					name = Core::App().downloadManager().singleUlBatchName();
+				}
+				content.singleUploadName = name.isEmpty()
+					? TextWithEntities()
+					: tr::marked(name);
+			} else if (content.uploadCount > 1) {
+				auto name = totalQueue
+					? firstActiveName
+					: firstPendingName;
+				if (name.isEmpty()) {
+					name = Core::App().downloadManager().lastUlBatchName();
+				}
+				if (!name.isEmpty()) {
+					content.singleUploadName = tr::marked(name);
+				}
 			}
-		}
-		{
-			static auto loggedCount = -1;
-			static auto loggedDone = -1;
-			static auto loggedName = QString();
-			const auto name = content.singleUploadName.text;
-			if (content.uploadCount != loggedCount
-				|| content.uploadDone != loggedDone
-				|| name != loggedName) {
-				loggedCount = content.uploadCount;
-				loggedDone = content.uploadDone;
-				loggedName = name;
-			}
-		}
-		content.uploadReady = totalReady;
-		content.uploadTotal = totalSize;
-		if (ulBatchTotal > 0) {
+			content.uploadReady = totalReady;
+			content.uploadTotal = totalSize;
+			if (ulBatchTotal > 0) {
 				content.uploadCount = ulBatchTotal;
 				content.uploadDone = ulBatchDone;
 				content.ulTotal = ulBatchTotal;

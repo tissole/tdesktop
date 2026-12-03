@@ -297,6 +297,9 @@ struct FilePrepareResult {
 [[nodiscard]] std::shared_ptr<FilePrepareResult> MakePreparedFile(
 	FilePrepareDescriptor &&descriptor);
 
+[[nodiscard]] bool IsDedupUploadType(SendMediaType type);
+[[nodiscard]] QByteArray DedupUploadHash(const FilePrepareResult &file);
+
 // Computes the exact JPEG bytes the photo uploader would submit for this
 // source file (re-encode + optional downscale), used for pick-time dedup.
 [[nodiscard]] QByteArray PreparePhotoUploadBytes(

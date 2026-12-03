@@ -109,19 +109,22 @@ void ListSection::appendItem(not_null<BaseLayout*> item) {
 }
 
 bool ListSection::removeItem(not_null<const HistoryItem*> item) {
-	if (const auto i = _byItem.find(item); i != end(_byItem)) {
-		_items.erase(ranges::remove(_items, i->second), end(_items));
-		_byItem.erase(i);
-		if (!_mosaic.empty()) {
-			// Without touching the removed layout, see refreshMinId().
-			_mosaic.clearRows(true);
-			_mosaic.addItems(_items);
-		}
-		refreshMinId();
-		refreshHeight();
-		return true;
+	const auto range = _byItem.equal_range(item);
+	if (range.first == range.second) {
+		return false;
 	}
-	return false;
+	for (auto i = range.first; i != range.second; ++i) {
+		_items.erase(ranges::remove(_items, i->second), end(_items));
+	}
+	_byItem.erase(range.first, range.second);
+	if (!_mosaic.empty()) {
+		// Without touching the removed layout, see refreshMinId().
+		_mosaic.clearRows(true);
+		_mosaic.addItems(_items);
+	}
+	refreshMinId();
+	refreshHeight();
+	return true;
 }
 
 void ListSection::removeLayout(not_null<BaseLayout*> layout) {
@@ -200,7 +203,7 @@ ListFoundItem ListSection::findItemByPoint(QPoint point) const {
 
 std::optional<ListFoundItem> ListSection::findItemByItem(
 		not_null<const HistoryItem*> item) const {
-	const auto i = _byItem.find(item);
+	const auto i = _byItem.findFirst(item);
 	if (i != end(_byItem)) {
 		return ListFoundItem{ i->second, findItemRect(i->second), true };
 	}

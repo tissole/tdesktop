@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "api/api_sending.h"
 #include "data/data_document.h"
+#include "data/data_file_hash.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "core/application.h"
@@ -1290,6 +1291,32 @@ int PhotoSideLimit() {
 			Qt::SmoothTransformation);
 	}
 	return ComputePhotoJpegBytes(image, QByteArray(), QByteArray());
+}
+
+bool IsDedupUploadType(SendMediaType type) {
+	return (type == SendMediaType::File)
+		|| (type == SendMediaType::ThemeFile)
+		|| (type == SendMediaType::Audio)
+		|| (type == SendMediaType::Round)
+		|| (type == SendMediaType::Photo);
+}
+
+QByteArray DedupUploadHash(const FilePrepareResult &file) {
+	if (file.type == SendMediaType::Photo) {
+		// Photos are re-encoded locally before upload, so dedup must hash the
+		// encoded bytes that are actually submitted - photoThumbs['y'] holds
+		// exactly those bytes and is deterministic for an identical source.
+		if (const auto it = file.photoThumbs.find('y');
+			it != end(file.photoThumbs)) {
+			return Data::ContentFingerprint(it->second.bytes);
+		}
+		return Data::FileFingerprint(file.filepath, file.filesize);
+	}
+	// Recorded voice and round messages are uploaded from memory, so their
+	// fingerprint must come from the same bytes with the same rule.
+	return file.filepath.isEmpty()
+		? Data::ContentFingerprint(file.content)
+		: Data::FileFingerprint(file.filepath, file.filesize);
 }
 
 TaskQueue::TaskQueue(crl::time stopTimeoutMs) {

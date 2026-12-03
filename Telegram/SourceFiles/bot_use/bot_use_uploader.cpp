@@ -11,9 +11,11 @@ namespace {
 
 namespace Limits = Storage::UploadLimits;
 
-// Same parts, sessions, in-flight size and pace as the user uploader.
+// Same parts, sessions and in-flight size as the user uploader. Only free
+// bots are paced; a premium bot is allowed the unpaced stock behaviour.
 constexpr auto kPartSize = 512 * 1024;
 constexpr auto kBigFile = int64(10) * 1024 * 1024;
+constexpr auto kUnpacedRetryInterval = crl::time(250);
 
 } // namespace
 
@@ -125,14 +127,17 @@ void Uploader::sendParts(std::shared_ptr<File> file) {
 	}
 	_waiting.reset();
 	const auto now = crl::now();
-	if (_nextSendAt > now) {
-		if (file->next < file->parts) {
-			_waiting = file;
-			_nextTimer.callOnce(_nextSendAt - now);
+	const auto paced = !_client->info().premium;
+	if (paced) {
+		if (_nextSendAt > now) {
+			if (file->next < file->parts) {
+				_waiting = file;
+				_nextTimer.callOnce(_nextSendAt - now);
+			}
+			return;
+		} else if (now - _nextSendAt >= Limits::kPace) {
+			_nextSendAt = now; // don't save up a burst after a stall
 		}
-		return;
-	} else if (now - _nextSendAt >= Limits::kPace) {
-		_nextSendAt = now; // don't save up a burst after a stall
 	}
 	while (file->next < file->parts) {
 		const auto session = chooseSession();
@@ -165,19 +170,28 @@ void Uploader::sendParts(std::shared_ptr<File> file) {
 				MTP_long(file->id), MTP_int(part), MTP_bytes(bytes)),
 				done, MTP::uploadDcId(session));
 		}
-		_nextSendAt += Limits::kPace;
-		_paceRemainder += Limits::kPaceRemainder;
-		if (_paceRemainder >= Limits::kRequestsPerSecond) {
-			_paceRemainder -= Limits::kRequestsPerSecond;
-			_nextSendAt += crl::time(1);
-		}
-		if (_nextSendAt > crl::now()) {
-			break;
+		if (paced) {
+			_nextSendAt += Limits::kPace;
+			_paceRemainder += Limits::kPaceRemainder;
+			if (_paceRemainder >= Limits::kRequestsPerSecond) {
+				_paceRemainder -= Limits::kRequestsPerSecond;
+				_nextSendAt += crl::time(1);
+			}
+			if (_nextSendAt > crl::now()) {
+				break;
+			}
 		}
 	}
-	if (_nextSendAt > crl::now() && file->next < file->parts) {
-		_waiting = file;
-		_nextTimer.callOnce(_nextSendAt - crl::now());
+	if (file->next < file->parts) {
+		if (paced) {
+			if (_nextSendAt > crl::now()) {
+				_waiting = file;
+				_nextTimer.callOnce(_nextSendAt - crl::now());
+			}
+		} else {
+			_waiting = file;
+			_nextTimer.callOnce(kUnpacedRetryInterval);
+		}
 	}
 }
 

@@ -1267,6 +1267,16 @@ void Provider::refreshViewer() {
 		session->data().itemIdChanged(
 		) | rpl::on_next([=](const Data::Session::IdChange &change) {
 			const auto oldFullId = FullMsgId(change.newId.peer, change.oldId);
+			for (auto &element : _elements) {
+				if (element.sourceId == oldFullId) {
+					element.sourceId = change.newId;
+				}
+			}
+			for (auto &element : _addPostponed) {
+				if (element.sourceId == oldFullId) {
+					element.sourceId = change.newId;
+				}
+			}
 			if (_uploaded.remove(oldFullId)) {
 				_uploaded.emplace(change.newId);
 			}
@@ -3906,7 +3916,9 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 		const auto displayId = element.sourceId
 			? element.sourceId
 			: element.item->fullId();
-		const auto msgBare = displayId.msg.bare;
+		const auto msgBare = IsServerMsgId(displayId.msg)
+			? displayId.msg.bare
+			: MsgId(0).bare;
 		const auto msgId = msgBare
 			? u"ID: %1"_q.arg(msgBare)
 			: QString();
@@ -3932,7 +3944,9 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 		}
 		const auto srcId = element.item->fullId();
 		const auto displayId = element.sourceId ? element.sourceId : srcId;
-		const auto docBare = displayId.msg.bare;
+		const auto docBare = IsServerMsgId(displayId.msg)
+			? displayId.msg.bare
+			: MsgId(0).bare;
 		const auto docIdSuffix = docBare
 			? u"ID: %1"_q.arg(docBare)
 			: QString();

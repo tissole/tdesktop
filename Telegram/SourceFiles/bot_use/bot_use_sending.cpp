@@ -7,9 +7,12 @@
 #include "bot_use/bot_use_adapter.h"
 #include "bot_use/bot_use_chat_state.h"
 #include "bot_use/bot_use_manager.h"
+#include "core/application.h"
 #include "data/data_changes.h"
+#include "data/data_dedup_db.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_download_manager.h"
 #include "data/data_file_origin.h"
 #include "data/data_location.h"
 #include "data/data_media_types.h"
@@ -26,6 +29,9 @@
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "mtproto/mtp_instance.h"
+#include "settings.h"
+#include "storage/file_upload.h"
+#include "storage/file_upload_limits.h"
 #include "storage/localimageloader.h"
 #include "ui/image/image_location_factory.h"
 #include "ui/item_text_options.h"
@@ -108,33 +114,248 @@ void NotifySent(not_null<History*> history) {
 		history, Data::HistoryUpdate::Flag::MessageSent);
 }
 
+struct DedupUpload {
+	QByteArray hash;
+	uint64 documentId = 0;
+	size_t index = 0;
+	bool photo = false;
+};
+
+void FinalizeDedupUploads(
+		const std::vector<DedupUpload> &uploads,
+		bool finished) {
+	if (uploads.empty()) {
+		return;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return;
+	}
+	for (const auto &upload : uploads) {
+		if (!upload.documentId) {
+			continue;
+		}
+		if (finished) {
+			dedupDb.insert(Data::DedupDb::Table::Uploads, {
+				.hash = upload.hash,
+				.documentId = upload.documentId,
+				.isPhoto = upload.photo,
+				.status = u"f"_q,
+			});
+		} else {
+			dedupDb.removePending(
+				Data::DedupDb::Table::Uploads,
+				upload.documentId,
+				upload.photo);
+		}
+	}
+}
+
+[[nodiscard]] uint64 ServerMediaId(const MTPDmessage &message) {
+	const auto media = message.vmedia();
+	if (!media) {
+		return 0;
+	}
+	auto result = uint64(0);
+	media->match([&](const MTPDmessageMediaPhoto &data) {
+		if (const auto photo = data.vphoto();
+			photo && photo->type() == mtpc_photo) {
+			result = photo->c_photo().vid().v;
+		}
+	}, [&](const MTPDmessageMediaDocument &data) {
+		if (const auto document = data.vdocument();
+			document && document->type() == mtpc_document) {
+			result = document->c_document().vid().v;
+		}
+	}, [&](const auto &) {});
+	return result;
+}
+
+void RekeyDedupUpload(const DedupUpload &upload, uint64 realId) {
+	if (!upload.documentId || !realId || realId == upload.documentId) {
+		return;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return;
+	}
+	dedupDb.rekey(
+		Data::DedupDb::Table::Uploads,
+		upload.documentId,
+		realId,
+		upload.photo);
+	dedupDb.insert(Data::DedupDb::Table::Uploads, {
+		.hash = upload.hash,
+		.documentId = realId,
+		.isPhoto = upload.photo,
+		.status = u"f"_q,
+	});
+}
+
+void CountUploadBatch(
+		const std::vector<std::shared_ptr<UploadBatch>> &batches,
+		size_t index,
+		bool uploaded) {
+	if (index >= batches.size() || !batches[index]) {
+		return;
+	}
+	if (uploaded) {
+		batches[index]->addUploaded();
+	} else {
+		batches[index]->addFailed();
+	}
+}
+
+void RegisterUploadRows(
+		not_null<Main::Session*> session,
+		const std::vector<FullMsgId> &locals,
+		const std::vector<std::shared_ptr<FilePrepareResult>> &files) {
+	for (auto i = size_t(); i != locals.size() && i != files.size(); ++i) {
+		const auto &file = files[i];
+		const auto name = !file->filename.isEmpty()
+			? file->filename
+			: file->filepath;
+		if (file->batch && file->batch->displayName.isEmpty()) {
+			file->batch->displayName = name;
+		}
+		session->uploader().setExternalUpload({
+			.itemId = locals[i],
+			.name = name,
+			.path = file->filepath,
+			.total = file->filesize ? file->filesize : file->partssize,
+			.batchId = file->batch ? file->batch->id : 0,
+		});
+	}
+}
+
+void RemoveUploadRows(
+		not_null<Main::Session*> session,
+		const std::vector<FullMsgId> &locals) {
+	for (const auto &id : locals) {
+		session->uploader().removeExternalUpload(id);
+	}
+}
+
+[[nodiscard]] std::vector<DedupUpload> FilterDedupUploads(
+		PeerId peer,
+		std::vector<std::shared_ptr<FilePrepareResult>> &files) {
+	const auto dedupOff = !GetEnhancedBool("prevent_upload_duplicates");
+	const auto allPeers = !dedupOff;
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	const auto dbOpen = dedupDb.isOpen();
+	auto seen = std::vector<QByteArray>();
+	auto uploads = std::vector<DedupUpload>();
+	auto kept = std::vector<std::shared_ptr<FilePrepareResult>>();
+	for (auto &prepared : files) {
+		const auto hash = IsDedupUploadType(prepared->type)
+			? DedupUploadHash(*prepared)
+			: QByteArray();
+		if (hash.isEmpty()) {
+			kept.push_back(std::move(prepared));
+			continue;
+		}
+		const auto duplicate = ranges::contains(seen, hash)
+			|| (dbOpen && dedupDb.chatTableContainsHash(peer, hash, allPeers))
+			|| (!dedupOff
+				&& dbOpen
+				&& dedupDb.containsHash(
+					Data::DedupDb::Table::Uploads,
+					hash));
+		if (duplicate) {
+			if (const auto batch = prepared->batch) {
+				batch->addDuplicate();
+			} else {
+				Core::App().downloadManager().reportDuplicateSkipped(
+					Data::DedupDb::Table::Uploads,
+					1);
+			}
+			continue;
+		}
+		seen.push_back(hash);
+		const auto photo = (prepared->type == SendMediaType::Photo);
+		if (dbOpen && prepared->id) {
+			dedupDb.insert(Data::DedupDb::Table::Uploads, {
+				.hash = hash,
+				.documentId = prepared->id,
+				.isPhoto = photo,
+				.status = u"u"_q,
+			});
+			uploads.push_back({
+				.hash = hash,
+				.documentId = prepared->id,
+				.index = kept.size(),
+				.photo = photo,
+			});
+		}
+		kept.push_back(std::move(prepared));
+	}
+	files = std::move(kept);
+	return uploads;
+}
+
+void ClearLocalUploadingMedia(
+		not_null<Main::Session*> session,
+		FullMsgId id) {
+	const auto item = session->data().message(id);
+	const auto media = item ? item->media() : nullptr;
+	if (!media) {
+		return;
+	}
+	if (const auto document = media->document()) {
+		document->uploadingData = nullptr;
+	} else if (const auto photo = media->photo()) {
+		photo->uploadingData = nullptr;
+	}
+}
+
 void Complete(
 		base::weak_ptr<Main::Session> weak,
 		PeerId peer,
 		std::vector<FullMsgId> locals,
+		const std::vector<DedupUpload> &uploads,
+		const std::vector<std::shared_ptr<UploadBatch>> &batches,
 		const Result &result) {
 	const auto session = weak.get();
-	if (!session) {
-		return;
+	const auto completed = (result.state == OperationState::Completed)
+		&& (result.messages.size() == locals.size());
+	if (session) {
+		RemoveUploadRows(session, locals);
 	}
-	auto &owner = session->data();
-	if (result.state != OperationState::Completed
-		|| result.messages.size() != locals.size()) {
+	FinalizeDedupUploads(uploads, completed);
+	if (!completed) {
+		for (auto i = size_t(); i != locals.size(); ++i) {
+			CountUploadBatch(batches, i, false);
+		}
+		if (!session) {
+			return;
+		}
+		auto &owner = session->data();
 		for (const auto &id : locals) {
+			ClearLocalUploadingMedia(session, id);
 			if (const auto item = owner.message(id); item && item->isSending()) {
 				item->sendFailed();
 			}
 			session->botUseChats().finishSend(id);
 		}
-		if (const auto history = owner.historyLoaded(peer)) {
-			ShowSendError(history, result.error
-				? result.error : Error{ u"MESSAGE_RESULT_INCOMPLETE"_q });
+		if (result.error.type != u"OPERATION_CANCELLED"_q) {
+			if (const auto history = owner.historyLoaded(peer)) {
+				ShowSendError(history, result.error
+					? result.error : Error{ u"MESSAGE_RESULT_INCOMPLETE"_q });
+			}
 		}
 		return;
 	}
+	if (!session) {
+		for (auto i = size_t(); i != locals.size(); ++i) {
+			CountUploadBatch(batches, i, false);
+		}
+		return;
+	}
+	auto &owner = session->data();
 	for (auto i = size_t(); i != locals.size(); ++i) {
 		const auto real = result.messages[i];
 		if (real.peer != peer || !IsServerMsgId(real.msg)) {
+			CountUploadBatch(batches, i, false);
 			session->botUseChats().finishSend(locals[i]);
 			continue;
 		}
@@ -144,8 +365,13 @@ void Complete(
 				&& peerFromMTP(message.c_message().vpeer_id()) == peer;
 		});
 		if (found == end(result.data)) {
+			CountUploadBatch(batches, i, false);
 			session->botUseChats().finishSend(locals[i]);
 			continue;
+		}
+		if (const auto upload = ranges::find(uploads, i, &DedupUpload::index);
+			upload != end(uploads)) {
+			RekeyDedupUpload(*upload, ServerMediaId(found->c_message()));
 		}
 		if (const auto local = owner.message(locals[i])) {
 			if (const auto media = local->media()) {
@@ -171,10 +397,12 @@ void Complete(
 			local->setRealId(real.msg);
 			owner.updateExistingMessage(found->c_message());
 		} else if (!owner.message(real)) {
+			CountUploadBatch(batches, i, true);
 			session->botUseChats().finishSend(locals[i], real);
 			owner.addNewMessage(*found, MessageFlags(), NewMessageType::Unread);
 			continue;
 		}
+		CountUploadBatch(batches, i, true);
 		session->botUseChats().finishSend(locals[i], real);
 	}
 	owner.sendHistoryChangeNotifications();
@@ -183,16 +411,32 @@ void Complete(
 [[nodiscard]] Completion CompletionFor(
 		not_null<History*> history,
 		std::vector<FullMsgId> locals,
-		Completion done = {}) {
+		std::vector<DedupUpload> uploads,
+		std::vector<std::shared_ptr<UploadBatch>> batches,
+		Completion done) {
 	return [weak = base::make_weak(&history->session()),
 			peer = history->peer->id,
 			locals = std::move(locals),
+			uploads = std::move(uploads),
+			batches = std::move(batches),
 			done = std::move(done)](const Result &result) {
-		Complete(weak, peer, locals, result);
+		Complete(weak, peer, locals, uploads, batches, result);
 		if (done) {
 			done(result);
 		}
 	};
+}
+
+[[nodiscard]] Completion CompletionFor(
+		not_null<History*> history,
+		std::vector<FullMsgId> locals,
+		Completion done = {}) {
+	return CompletionFor(
+		history,
+		std::move(locals),
+		std::vector<DedupUpload>(),
+		std::vector<std::shared_ptr<UploadBatch>>(),
+		std::move(done));
 }
 
 [[nodiscard]] MTPMessageMedia LocalMedia(const FilePrepareResult &file) {
@@ -219,17 +463,37 @@ struct LocalUploadTarget {
 [[nodiscard]] UploadCallback LocalUploadProgress(
 		not_null<Main::Session*> session,
 		std::vector<LocalUploadTarget> targets) {
+	const auto shown = std::make_shared<std::vector<int64>>(
+		targets.size(),
+		-1);
 	return [weak = base::make_weak(session),
-			targets = std::move(targets)](const UploadProgress &progress) {
+			targets = std::move(targets),
+			shown](const UploadProgress &progress) {
 		const auto session = weak.get();
 		if (!session) {
 			return;
 		}
-		ApplyLocalMediaUploadProgress(session, progress);
 		const auto i = ranges::find_if(targets, [&](const auto &target) {
 			return target.id == progress.id && target.photo == progress.photo;
 		});
+		const auto index = int(i - begin(targets));
+		const auto step = Storage::UploadLimits::ProgressUiStep(
+			progress.size);
+		const auto unit = progress.offset / step;
+		const auto finalPart = (progress.size > 0)
+			&& (progress.offset >= progress.size);
+		const auto known = (index < int(shown->size()));
+		if (!finalPart && known && (*shown)[index] == unit) {
+			return;
+		}
+		if (known) {
+			(*shown)[index] = unit;
+		}
+		ApplyLocalMediaUploadProgress(session, progress);
 		if (i != end(targets)) {
+			session->uploader().updateExternalUpload(
+				i->message,
+				progress.offset);
 			if (const auto item = session->data().message(i->message)) {
 				session->data().requestItemRepaint(item);
 			}
@@ -844,9 +1108,22 @@ bool SendPrepared(
 	} else {
 		files.push_back(file);
 	}
+	auto uploads = FilterDedupUploads(history->peer->id, files);
+	if (files.empty()) {
+		session->api().sendAction(action);
+		return true;
+	}
+	auto batches = std::vector<std::shared_ptr<UploadBatch>>();
+	for (const auto &prepared : files) {
+		batches.push_back(prepared->batch);
+	}
 	for (const auto &prepared : files) {
 		auto source = MediaSource();
 		if (const auto error = SnapshotMedia(*prepared, source)) {
+			FinalizeDedupUploads(uploads, false);
+			for (auto i = size_t(); i != batches.size(); ++i) {
+				CountUploadBatch(batches, i, false);
+			}
 			ShowSendError(history, error);
 			return false;
 		}
@@ -875,7 +1152,8 @@ bool SendPrepared(
 		session->botUseChats().beginSend(id, info.userId);
 	}
 	session->api().sendAction(action);
-	const auto completion = CompletionFor(history, locals);
+	RegisterUploadRows(session, locals, files);
+	const auto completion = CompletionFor(history, locals, uploads, batches, {});
 	auto operation = OperationId();
 	if (files.size() > 1) {
 		operation = session->domain().botUse().sendAlbum(
@@ -895,7 +1173,20 @@ bool SendPrepared(
 			LocalUploadProgress(session, std::move(targets)));
 	}
 	if (!operation) {
+		RemoveUploadRows(session, locals);
+		FinalizeDedupUploads(uploads, false);
+		for (auto i = size_t(); i != batches.size(); ++i) {
+			CountUploadBatch(batches, i, false);
+		}
 		return false;
+	}
+	const auto cancel = [weak = base::make_weak(session), operation] {
+		if (const auto strong = weak.get()) {
+			strong->domain().botUse().cancel(operation);
+		}
+	};
+	for (const auto &id : locals) {
+		session->uploader().setExternalUploadCancel(id, cancel);
 	}
 	NotifySent(history);
 	return true;
@@ -1036,6 +1327,7 @@ bool SendExisting(
 		LocalMedia(*prepared));
 	history->session().botUseChats().beginSend(fullId, info.userId);
 	history->session().api().sendAction(message.action);
+	RegisterUploadRows(&history->session(), { fullId }, { prepared });
 	const auto operation = history->session().domain().botUse().sendMedia(
 		bot,
 		message,
@@ -1047,8 +1339,16 @@ bool SendExisting(
 			.message = fullId,
 		} }));
 	if (!operation) {
+		RemoveUploadRows(&history->session(), { fullId });
 		return false;
 	}
+	history->session().uploader().setExternalUploadCancel(
+		fullId,
+		[weak = base::make_weak(&history->session()), operation] {
+			if (const auto strong = weak.get()) {
+				strong->domain().botUse().cancel(operation);
+			}
+		});
 	NotifySent(history);
 	return true;
 }
