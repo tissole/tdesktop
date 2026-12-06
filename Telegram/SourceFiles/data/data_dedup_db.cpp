@@ -1358,7 +1358,8 @@ struct EfJobOptions {
 	bool paused = false;
 };
 
-constexpr auto kUlResumeSerializationVersion = quint32(1);
+constexpr auto kUlResumeSerializationVersion = quint32(2);
+constexpr auto kUlResumeSerializationVersionLegacy = quint32(1);
 constexpr auto kNfResumeSerializationVersion = quint32(1);
 constexpr auto kEfJobSerializationVersion = quint32(1);
 constexpr auto kEfItemSerializationVersion = quint32(1);
@@ -1373,8 +1374,10 @@ constexpr auto kEfItemSerializationVersion = quint32(1);
 	return result;
 }
 
-[[nodiscard]] uint64 UlResumeItemId(const QString &path) {
-	return StableStringHash(path) & 0x7FFFFFFFFFFFFFFFULL;
+[[nodiscard]] uint64 UlResumeItemId(uint64 transferId, const QString &path) {
+	return transferId
+		? (transferId & 0x7FFFFFFFFFFFFFFFULL)
+		: (StableStringHash(path) & 0x7FFFFFFFFFFFFFFFULL);
 }
 
 [[nodiscard]] QByteArray SerializeUlResume(const UlResumeRecord &record) {
@@ -1388,6 +1391,36 @@ constexpr auto kEfItemSerializationVersion = quint32(1);
 	stream << qint64(record.sentSize);
 	stream << quint64(record.fileId);
 	stream << qint64(record.topicRootId);
+	stream << quint64(record.transferId);
+	stream << quint64(record.botId);
+	stream << qint32(record.mediaType);
+	stream << qint32(record.partSize);
+	stream << qint32(record.docPartsSent);
+	stream << qint64(record.docSentSize);
+	stream << quint8(record.spoiler ? 1 : 0);
+	stream << record.captionText;
+	stream << record.captionTags;
+	stream << record.photoBlob;
+	stream << record.documentBlob;
+	stream << record.content;
+	stream << record.thumbContent;
+	stream << record.filename;
+	stream << record.filemime;
+	stream << qint64(record.filesize);
+	stream << quint64(record.albumGroupId);
+	stream << qint32(record.albumIndex);
+	stream << qint32(record.albumCount);
+	stream << quint8(record.silent ? 1 : 0);
+	stream << quint8(record.noForwards ? 1 : 0);
+	stream << quint8(record.invertCaption ? 1 : 0);
+	stream << quint8(record.scheduled ? 1 : 0);
+	stream << qint32(record.scheduleDate);
+	stream << qint32(record.scheduleRepeatPeriod);
+	stream << qint32(record.ttlSeconds);
+	stream << qint64(record.replyToMsgId);
+	stream << qint64(record.replyToTopicRootId);
+	stream << qint64(record.replyToMonoforumPeerId);
+	stream << quint64(record.thumbId);
 	return result;
 }
 
@@ -1396,7 +1429,8 @@ constexpr auto kEfItemSerializationVersion = quint32(1);
 	auto stream = QDataStream(data);
 	auto version = quint32();
 	stream >> version;
-	if (version != kUlResumeSerializationVersion) {
+	if (version != kUlResumeSerializationVersion
+		&& version != kUlResumeSerializationVersionLegacy) {
 		return std::nullopt;
 	}
 	auto result = UlResumeRecord();
@@ -1417,6 +1451,71 @@ constexpr auto kEfItemSerializationVersion = quint32(1);
 	result.sentSize = sentSize;
 	result.fileId = fileId;
 	result.topicRootId = topicRootId;
+	if (version == kUlResumeSerializationVersionLegacy) {
+		return result;
+	}
+	auto transferId = quint64();
+	auto botId = quint64();
+	auto mediaType = qint32();
+	auto partSize = qint32();
+	auto docPartsSent = qint32();
+	auto docSentSize = qint64();
+	auto spoiler = quint8();
+	auto filesize = qint64();
+	auto albumGroupId = quint64();
+	auto albumIndex = qint32();
+	auto albumCount = qint32();
+	auto silent = quint8();
+	auto noForwards = quint8();
+	auto invertCaption = quint8();
+	auto scheduled = quint8();
+	auto scheduleDate = qint32();
+	auto scheduleRepeatPeriod = qint32();
+	auto ttlSeconds = qint32();
+	auto replyToMsgId = qint64();
+	auto replyToTopicRootId = qint64();
+	auto replyToMonoforumPeerId = qint64();
+	stream >> transferId >> botId >> mediaType >> partSize
+		>> docPartsSent >> docSentSize >> spoiler
+		>> result.captionText >> result.captionTags
+		>> result.photoBlob >> result.documentBlob
+		>> result.content >> result.thumbContent
+		>> result.filename >> result.filemime >> filesize
+		>> albumGroupId >> albumIndex >> albumCount
+		>> silent >> noForwards >> invertCaption >> scheduled
+		>> scheduleDate >> scheduleRepeatPeriod >> ttlSeconds
+		>> replyToMsgId >> replyToTopicRootId >> replyToMonoforumPeerId;
+	if (stream.status() != QDataStream::Ok) {
+		return std::nullopt;
+	}
+	result.transferId = transferId;
+	result.botId = botId;
+	result.mediaType = mediaType;
+	result.partSize = partSize;
+	result.docPartsSent = docPartsSent;
+	result.docSentSize = docSentSize;
+	result.spoiler = (spoiler != 0);
+	result.filesize = filesize;
+	result.albumGroupId = albumGroupId;
+	result.albumIndex = albumIndex;
+	result.albumCount = albumCount;
+	result.silent = (silent != 0);
+	result.noForwards = (noForwards != 0);
+	result.invertCaption = (invertCaption != 0);
+	result.scheduled = (scheduled != 0);
+	result.scheduleDate = scheduleDate;
+	result.scheduleRepeatPeriod = scheduleRepeatPeriod;
+	result.ttlSeconds = ttlSeconds;
+	result.replyToMsgId = replyToMsgId;
+	result.replyToTopicRootId = replyToTopicRootId;
+	result.replyToMonoforumPeerId = replyToMonoforumPeerId;
+	if (!stream.atEnd()) {
+		auto thumbId = quint64();
+		stream >> thumbId;
+		if (stream.status() == QDataStream::Ok) {
+			result.thumbId = thumbId;
+		}
+	}
 	return result;
 }
 
@@ -1788,7 +1887,9 @@ public:
 	void removeUlResume(
 		uint64 sessionId,
 		uint64 peerId,
+		uint64 transferId,
 		const QString &path);
+	void removeUlResumeById(uint64 sessionId, uint64 transferId);
 	void clearUlResume(uint64 sessionId);
 	[[nodiscard]] std::vector<UlResumeRecord> loadAllUlResume(
 		uint64 sessionId) const;
@@ -2196,17 +2297,24 @@ DedupDb::Impl::Impl(const QString &path, bool purgePending)
 	const auto dirty = _open
 		? PragmaInt(_db, u"PRAGMA user_version"_q)
 		: int64(0);
-	if (_open && purgePending && dirty) {
-		// 'u' rows can only survive a crash; at startup nothing is in flight.
+	if (_open && purgePending) {
+		// 'u' rows mark a hash as in flight; after a restart nothing is, so a
+		// retry of a never-uploaded file must not look like a duplicate.
 		// Second connections must not purge another thread's rows.
+		QSqlQuery cleanup(_db);
+		if (!cleanup.exec(u"DELETE FROM dedup_dl WHERE status = 'u'"_q)
+			|| !cleanup.exec(u"DELETE FROM dedup_ul WHERE status = 'u'"_q)) {
+			LOG(("DedupDb: Failed to purge in-flight rows: %1").arg(
+				cleanup.lastError().text()));
+		}
+	}
+	if (_open && purgePending && dirty) {
 		purgeOrphanExportBatchJobs();
 		purgeOrphanBatchJobs(
 			JobKind::ForwardBatch,
 			{ JobKind::Forward, JobKind::EnhancedForward });
 		QSqlQuery cleanup(_db);
-		if (!cleanup.exec(u"DELETE FROM dedup_dl WHERE status = 'u'"_q)
-			|| !cleanup.exec(u"DELETE FROM dedup_ul WHERE status = 'u'"_q)
-			|| !cleanup.exec(u"DELETE FROM job_items WHERE job_id IN ("
+		if (!cleanup.exec(u"DELETE FROM job_items WHERE job_id IN ("
 				"SELECT job_id FROM jobs "
 				"WHERE kind = 'download_batch')"_q)
 			|| !cleanup.exec(u"DELETE FROM jobs "
@@ -4302,7 +4410,8 @@ void DedupDb::Impl::insertUlResume(const UlResumeRecord &record) {
 	q.bindValue(u":job_id"_q, QVariant::fromValue(
 		static_cast<qulonglong>(jobId)));
 	q.bindValue(u":item_id"_q, QVariant::fromValue(
-		static_cast<qulonglong>(UlResumeItemId(record.path))));
+		static_cast<qulonglong>(
+			UlResumeItemId(record.transferId, record.path))));
 	q.bindValue(u":media_id"_q, QVariant::fromValue(
 		static_cast<qulonglong>(record.fileId)));
 	q.bindValue(u":state"_q, int(JobState::Pending));
@@ -4315,6 +4424,7 @@ void DedupDb::Impl::insertUlResume(const UlResumeRecord &record) {
 void DedupDb::Impl::removeUlResume(
 		uint64 sessionId,
 		uint64 peerId,
+		uint64 transferId,
 		const QString &path) {
 	if (!_open) {
 		return;
@@ -4330,7 +4440,7 @@ void DedupDb::Impl::removeUlResume(
 		q.bindValue(u":job_id"_q, QVariant::fromValue(
 			static_cast<qulonglong>(jobId)));
 		q.bindValue(u":item_id"_q, QVariant::fromValue(
-			static_cast<qulonglong>(UlResumeItemId(path))));
+			static_cast<qulonglong>(UlResumeItemId(transferId, path))));
 		if (!q.exec()) {
 			LOG(("DedupDb: RemoveUlResume failed: %1").arg(
 				q.lastError().text()));
@@ -4345,6 +4455,44 @@ void DedupDb::Impl::removeUlResume(
 			static_cast<qulonglong>(jobId)));
 		if (q.exec() && !q.next()) {
 			removeJob(jobId);
+		}
+	}
+}
+
+void DedupDb::Impl::removeUlResumeById(
+		uint64 sessionId,
+		uint64 transferId) {
+	if (!_open || !transferId) {
+		return;
+	}
+	{
+		QSqlQuery q(_db);
+		q.prepare(u"DELETE FROM job_items "
+			"WHERE item_id = :item_id AND job_id IN ("
+				"SELECT job_id FROM jobs WHERE kind = :kind "
+				"AND session_id = :session_id)"_q);
+		q.bindValue(u":item_id"_q, QVariant::fromValue(
+			static_cast<qulonglong>(transferId & 0x7FFFFFFFFFFFFFFFULL)));
+		q.bindValue(u":kind"_q, JobKindName(JobKind::Upload));
+		q.bindValue(u":session_id"_q, QVariant::fromValue(
+			static_cast<qulonglong>(sessionId)));
+		if (!q.exec()) {
+			LOG(("DedupDb: RemoveUlResumeById failed: %1").arg(
+				q.lastError().text()));
+			return;
+		}
+	}
+	{
+		QSqlQuery q(_db);
+		q.prepare(u"DELETE FROM jobs WHERE kind = :kind "
+			"AND session_id = :session_id AND NOT EXISTS ("
+				"SELECT 1 FROM job_items WHERE job_items.job_id = jobs.job_id)"_q);
+		q.bindValue(u":kind"_q, JobKindName(JobKind::Upload));
+		q.bindValue(u":session_id"_q, QVariant::fromValue(
+			static_cast<qulonglong>(sessionId)));
+		if (!q.exec()) {
+			LOG(("DedupDb: RemoveUlResumeById job failed: %1").arg(
+				q.lastError().text()));
 		}
 	}
 }
@@ -5111,8 +5259,15 @@ void DedupDb::insertUlResume(const UlResumeRecord &record) {
 void DedupDb::removeUlResume(
 		uint64 sessionId,
 		uint64 peerId,
+		uint64 transferId,
 		const QString &path) {
-	_impl->removeUlResume(sessionId, peerId, path);
+	_impl->removeUlResume(sessionId, peerId, transferId, path);
+}
+
+void DedupDb::removeUlResumeById(
+		uint64 sessionId,
+		uint64 transferId) {
+	_impl->removeUlResumeById(sessionId, transferId);
 }
 
 void DedupDb::clearUlResume(uint64 sessionId) {

@@ -24,6 +24,7 @@ public:
 	[[nodiscard]] bool busy() const;
 	void enqueue(std::shared_ptr<Operation> operation);
 	void cancel(OperationId operation);
+	void setPaused(OperationId operation, bool paused);
 	void stop();
 	void logout();
 	void resetAuthorization();

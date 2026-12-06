@@ -3103,7 +3103,9 @@ void HistoryItem::updateSentContent(
 		}
 		_flags &= ~MessageFlag::FromInlineBot;
 	} else if (media || _media) {
-		if (!media || !_media || !_media->updateSentMedia(*media)) {
+		const auto updated = (media && _media)
+			&& _media->updateSentMedia(*media);
+		if (!updated) {
 			refreshSentMedia(media);
 		} else {
 			history()->owner().requestItemViewRefresh(this);

@@ -251,6 +251,7 @@ public:
 	virtual DiceGameOutcome diceGameOutcome() const;
 
 	virtual bool uploading() const;
+	virtual bool uploadPaused() const;
 	virtual Storage::SharedMediaTypesMask sharedMediaTypes() const;
 	virtual bool canBeGrouped() const;
 	virtual bool hasReplyPreview() const;
@@ -328,6 +329,7 @@ public:
 	PhotoData *photo() const override;
 
 	bool uploading() const override;
+	bool uploadPaused() const override;
 	Storage::SharedMediaTypesMask sharedMediaTypes() const override;
 	bool canBeGrouped() const override;
 	bool hasReplyPreview() const override;
@@ -383,6 +385,7 @@ public:
 	bool hasQualitiesList() const override;
 
 	bool uploading() const override;
+	bool uploadPaused() const override;
 	Storage::SharedMediaTypesMask sharedMediaTypes() const override;
 	bool canBeGrouped() const override;
 	bool hasReplyPreview() const override;

@@ -355,7 +355,7 @@ void RadialProgressItem::ensureRadial() {
 	if (_radial) {
 		return;
 	}
-	_radial = std::make_unique<Ui::RadialAnimation>([=](crl::time now) {
+	_radial = std::make_unique<Ui::PausableRadialAnimation>([=](crl::time now) {
 		radialAnimationCallback(now);
 	});
 }
@@ -367,6 +367,14 @@ void RadialProgressItem::checkRadialFinished() const {
 }
 
 RadialProgressItem::~RadialProgressItem() = default;
+
+bool RadialProgressItem::dataPaused() const {
+	if (dataFinished()) {
+		return false;
+	}
+	const auto item = parent();
+	return item->history()->session().uploader().isUploadPaused(item->fullId());
+}
 
 void StatusText::update(
 		int64 newSize,
@@ -1144,6 +1152,10 @@ bool Video::dataLoaded() const {
 	return _dataMedia->loaded();
 }
 
+bool Video::dataPaused() const {
+	return _data->uploadPaused() || RadialProgressItem::dataPaused();
+}
+
 bool Video::iconAnimated() const {
 	return true;
 }
@@ -1468,6 +1480,10 @@ bool Voice::dataFinished() const {
 bool Voice::dataLoaded() const {
 	ensureDataMediaCreated();
 	return _dataMedia->loaded();
+}
+
+bool Voice::dataPaused() const {
+	return _data->uploadPaused() || RadialProgressItem::dataPaused();
 }
 
 bool Voice::iconAnimated() const {
@@ -2212,6 +2228,10 @@ bool Document::dataLoaded() const {
 	}
 	ensureDataMediaCreated();
 	return _dataMedia->loaded();
+}
+
+bool Document::dataPaused() const {
+	return _data->uploadPaused() || RadialProgressItem::dataPaused();
 }
 
 bool Document::iconAnimated() const {
@@ -3426,6 +3446,10 @@ bool Gif::dataLoaded() const {
 	ensureDataMediaCreated();
 	const auto preview = Data::VideoPreviewState(_dataMedia.get());
 	return preview.loaded();
+}
+
+bool Gif::dataPaused() const {
+	return _data->uploadPaused() || RadialProgressItem::dataPaused();
 }
 
 bool Gif::iconAnimated() const {

@@ -768,6 +768,15 @@ void Manager::cancel(OperationId operation) {
 	}
 }
 
+void Manager::setPaused(OperationId operation, bool paused) {
+	for (const auto &[id, client] : _clients) {
+		client->setPaused(operation, paused);
+	}
+	for (const auto &[id, client] : _pending) {
+		client->setPaused(operation, paused);
+	}
+}
+
 DownloadId Manager::download(
 		DownloadRequest request,
 		Completion progress,

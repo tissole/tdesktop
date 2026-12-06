@@ -6,6 +6,7 @@
 #include "storage/file_upload_limits.h"
 
 #include <array>
+#include <vector>
 
 namespace BotUse {
 
@@ -18,6 +19,8 @@ public:
 		std::shared_ptr<Operation> operation,
 		const MediaSource &source,
 		Fn<void(MTPInputMedia)> done);
+	void setPaused(const std::shared_ptr<Operation> &operation, bool paused);
+	void forget(const std::shared_ptr<Operation> &operation);
 
 private:
 	struct File;
@@ -28,8 +31,11 @@ private:
 		QString name,
 		uint64 mediaId,
 		bool photo,
+		int resumeParts,
+		int resumePartSize,
 		Fn<void(MTPInputFile)> done);
 	void sendParts(std::shared_ptr<File> file);
+	void dropFile(const std::shared_ptr<File> &file);
 	void partDone(
 		std::shared_ptr<File> file,
 		int session,
@@ -45,6 +51,7 @@ private:
 	const not_null<Client*> _client;
 	base::Timer _nextTimer;
 	std::weak_ptr<File> _waiting;
+	std::vector<std::shared_ptr<File>> _files;
 	std::array<int, Storage::UploadLimits::kSessionsCount> _inFlight = { };
 	int _sessionsUsed = 0;
 	crl::time _nextSendAt = 0;

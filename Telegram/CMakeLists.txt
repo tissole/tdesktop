@@ -2467,6 +2467,7 @@ PRIVATE
     ui/effects/peer_qr_pill.h
     ui/effects/peer_qr_surface.cpp
     ui/effects/peer_qr_surface.h
+    ui/effects/radial_animation_paused.h
     ui/effects/reaction_fly_animation.cpp
     ui/effects/reaction_fly_animation.h
     ui/effects/thanos_effect.cpp

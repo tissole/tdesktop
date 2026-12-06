@@ -47,6 +47,7 @@ struct UploadState {
 	int64 size = 0;
 	bool waitingForAlbum = false;
 	bool preparing = false;
+	bool paused = false;
 	float64 prepareProgress = 0.;
 };
 

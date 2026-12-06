@@ -20,6 +20,7 @@ struct UploadBatch;
 enum class SendMediaType;
 struct FileLoadTo;
 struct ChatRestrictionsInfo;
+using TaskId = void*;
 
 namespace Main {
 class Session;
@@ -419,6 +420,13 @@ public:
 		const QByteArray &fileContent,
 		SendMediaType type,
 		const SendAction &action);
+
+	std::shared_ptr<SendingAlbum> registerSendingAlbum(
+		PeerId peerId,
+		uint64 groupId,
+		const std::vector<TaskId> &taskIds,
+		Api::SendOptions options);
+	void dropSendingAlbum(uint64 groupId);
 
 	void editMedia(
 		Ui::PreparedList &&list,

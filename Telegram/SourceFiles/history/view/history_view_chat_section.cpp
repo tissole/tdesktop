@@ -138,6 +138,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 
 #include <limits>
+#include <QtCore/QCollator>
 #include <QtCore/QMimeData>
 
 namespace HistoryView {
@@ -2121,8 +2122,29 @@ bool ChatWidget::confirmSendingFiles(
 			}
 			return true;
 		}
+		auto localPaths = QStringList();
+		for (const auto &url : urls) {
+			if (url.isLocalFile()) {
+				localPaths.push_back(url.toLocalFile());
+			}
+		}
+		auto collator = QCollator();
+		collator.setNumericMode(true);
+		collator.setCaseSensitivity(Qt::CaseInsensitive);
+		ranges::sort(localPaths, [&](const auto &a, const auto &b) {
+			return collator.compare(a, b) < 0;
+		});
+		auto filtered = QList<QUrl>();
+		if (localPaths.size() == urls.size()) {
+			filtered.reserve(localPaths.size());
+			for (const auto &path : localPaths) {
+				filtered.push_back(QUrl::fromLocalFile(path));
+			}
+		} else {
+			filtered = urls;
+		}
 		auto list = Storage::PrepareMediaList(
-			urls,
+			filtered,
 			st::sendMediaPreviewSize,
 			premium);
 		if (list.error != Ui::PreparedList::Error::NonLocalUrl) {

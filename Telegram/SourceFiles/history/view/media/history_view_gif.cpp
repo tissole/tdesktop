@@ -638,7 +638,8 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 	ensureDataMediaCreated();
 	const auto item = _parent->data();
 	const auto loaded = dataLoaded();
-	const auto displayLoading = (item->isSending() || _data->displayLoading());
+	const auto displayLoading = _data->displayLoading()
+		|| (item->isSending() && !dataFinished());
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
 	const auto cornerDownload = downloadInCorner();
@@ -2256,9 +2257,8 @@ void Gif::drawGrouped(
 	const auto item = _parent->data();
 	const auto mediaEditor = (_parent->context() == Context::MediaEditor);
 	const auto loaded = dataLoaded();
-	const auto displayLoading = item->isSending()
-		|| item->hasFailed()
-		|| _data->displayLoading();
+	const auto displayLoading = _data->displayLoading()
+		|| ((item->isSending() || item->hasFailed()) && !dataFinished());
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
 	_smallGroupPart = !fullFeaturedGrouped(sides);
@@ -2500,21 +2500,25 @@ TextState Gif::getStateGrouped(
 
 Gif::Action Gif::currentAction(bool fullFeatured) const {
 	ensureDataMediaCreated();
+	const auto state = _data->uploadingData.get();
+	const auto uploadDone = (state && state->size > 0)
+		? (state->offset >= state->size)
+		: false;
 	if (_data->waitingForAlbum()) {
 		return Action::None;
-	} else if (_data->uploading()) {
+	} else if (state && !uploadDone) {
 		return Action::Cancel;
+	}
+	const auto cornerDownload = fullFeatured && downloadInCorner();
+	if ((dataLoaded() || _dataMedia->canBePlayed())
+		&& (!_data->displayLoading() || cornerDownload)) {
+		return Action::Open;
 	} else if (_realParent->isSending()) {
 		return Action::None;
 	} else if (_streamed
 		|| activeRoundStreamed()
 		|| autoplayEligible(fullFeatured)) {
 		return Action::Streaming;
-	}
-	const auto cornerDownload = fullFeatured && downloadInCorner();
-	if ((dataLoaded() || _dataMedia->canBePlayed())
-		&& (!_data->displayLoading() || cornerDownload)) {
-		return Action::Open;
 	} else if (_data->loading()) {
 		return Action::Cancel;
 	}
@@ -3200,16 +3204,14 @@ void Gif::checkAnimation() {
 
 float64 Gif::dataProgress() const {
 	ensureDataMediaCreated();
-	return (_data->uploading()
-		|| (!_parent->data()->isSending() && !_parent->data()->hasFailed()))
+	return (_data->uploading() || !_parent->data()->hasFailed())
 		? _dataMedia->progress()
 		: 0;
 }
 
 bool Gif::dataFinished() const {
-	return (!_parent->data()->isSending() && !_parent->data()->hasFailed())
-		? (!_data->loading() && !_data->uploading())
-		: false;
+	return !_data->loading()
+		&& (!_data->uploading() || _data->waitingForAlbum());
 }
 
 bool Gif::dataLoaded() const {

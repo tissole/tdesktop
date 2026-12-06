@@ -14,7 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/clip/media_clip_reader.h"
 #include "core/click_handler_types.h"
 #include "ui/effects/animations.h"
-#include "ui/effects/radial_animation.h"
+#include "ui/effects/radial_animation_paused.h"
 
 class Image;
 
@@ -151,6 +151,11 @@ protected:
 
 	bool isRadialAnimation() const {
 		if (_radial) {
+			if (dataPaused()) {
+				_radial->pause(dataProgress());
+				return true;
+			}
+			_radial->resume();
 			if (_radial->animating()) {
 				return true;
 			}
@@ -162,11 +167,12 @@ protected:
 	virtual float64 dataProgress() const = 0;
 	virtual bool dataFinished() const = 0;
 	virtual bool dataLoaded() const = 0;
+	[[nodiscard]] virtual bool dataPaused() const;
 	virtual bool iconAnimated() const {
 		return false;
 	}
 
-	mutable std::unique_ptr<Ui::RadialAnimation> _radial;
+	mutable std::unique_ptr<Ui::PausableRadialAnimation> _radial;
 	Ui::Animations::Simple _a_iconOver;
 
 };
@@ -305,6 +311,7 @@ protected:
 	float64 dataProgress() const override;
 	bool dataFinished() const override;
 	bool dataLoaded() const override;
+	bool dataPaused() const override;
 	bool iconAnimated() const override;
 
 private:
@@ -367,6 +374,7 @@ protected:
 	float64 dataProgress() const override;
 	bool dataFinished() const override;
 	bool dataLoaded() const override;
+	bool dataPaused() const override;
 	bool iconAnimated() const override;
 
 private:
@@ -424,6 +432,7 @@ protected:
 	float64 dataProgress() const override;
 	bool dataFinished() const override;
 	bool dataLoaded() const override;
+	bool dataPaused() const override;
 	bool iconAnimated() const override;
 	const style::RoundCheckbox &checkboxStyle() const override;
 
@@ -499,6 +508,7 @@ protected:
 	float64 dataProgress() const override;
 	bool dataFinished() const override;
 	bool dataLoaded() const override;
+	bool dataPaused() const override;
 	bool iconAnimated() const override;
 	const style::RoundCheckbox &checkboxStyle() const override;
 

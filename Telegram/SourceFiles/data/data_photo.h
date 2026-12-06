@@ -62,6 +62,7 @@ public:
 	[[nodiscard]] float64 progress() const;
 	[[nodiscard]] int32 loadOffset() const;
 	[[nodiscard]] bool uploading() const;
+	[[nodiscard]] bool uploadPaused() const;
 	[[nodiscard]] bool cancelled() const;
 
 	void setWaitingForAlbum();

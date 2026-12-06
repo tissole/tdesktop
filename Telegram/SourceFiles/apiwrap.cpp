@@ -6433,6 +6433,30 @@ void ApiWrap::sendFiles(
 	_fileLoader->addTasks(std::move(tasks));
 }
 
+std::shared_ptr<SendingAlbum> ApiWrap::registerSendingAlbum(
+		PeerId peerId,
+		uint64 groupId,
+		const std::vector<TaskId> &taskIds,
+		Api::SendOptions options) {
+	auto album = std::make_shared<SendingAlbum>();
+	album->groupId = groupId;
+	album->options = options;
+	album->peerId = peerId;
+	album->sendOrder = ++_albumSendOrder;
+	album->items.reserve(taskIds.size());
+	for (const auto taskId : taskIds) {
+		album->items.emplace_back(taskId);
+	}
+	album->expectedCount = uint32(album->items.size());
+	_sendingAlbums.emplace(groupId, album);
+	return album;
+}
+
+void ApiWrap::dropSendingAlbum(uint64 groupId) {
+	_sendingAlbums.remove(groupId);
+	pumpSendingAlbums();
+}
+
 void ApiWrap::sendFile(
 		const QByteArray &fileContent,
 		SendMediaType type,
@@ -7279,9 +7303,9 @@ void ApiWrap::uploadAlbumMedia(
 		if (const auto media = item->media()) {
 			spoiler = media->hasSpoiler();
 			if (const auto photo = media->photo()) {
-				photo->setWaitingForAlbum();
+				photo->uploadingData = nullptr;
 			} else if (const auto document = media->document()) {
-				document->setWaitingForAlbum();
+				document->uploadingData = nullptr;
 			}
 		}
 

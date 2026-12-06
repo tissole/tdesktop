@@ -1393,7 +1393,11 @@ static void TrackBatchUpload(
 				&& !local.file->to.options.welcomeTemplate);
 	}
 	for (const auto &local : locals) {
-		session->uploader().upload(local.newId, local.file);
+		session->uploader().upload(
+			local.newId,
+			local.file,
+			0,
+			session->uploader().isPaused());
 		if (local.file->batch && !local.itemToEdit) {
 			TrackBatchUpload(session, local.newId, local.file->batch);
 		}
@@ -1518,7 +1522,8 @@ void SendConfirmedFile(
 		std::min(
 			history->peer->starsPerMessageChecked(),
 			file->to.options.starsApproved));
-	if (session->uploader().checkUploadDuplicate(local.newId, file)) {
+	if (!file->resumeTransferId
+		&& session->uploader().checkUploadDuplicate(local.newId, file)) {
 		if (file->batch) {
 			const auto name = !file->filename.isEmpty()
 				? file->filename
@@ -1548,9 +1553,17 @@ void SendConfirmedFile(
 		}
 		return;
 	}
-	session->uploader().upload(local.newId, file);
+	session->uploader().resetPauseIfIdle();
+	session->uploader().upload(
+		local.newId,
+		file,
+		file->resumePartsSent,
+		session->uploader().isPaused());
 	session->api().sendAction(local.action);
 	AddConfirmedLocalPlaceholder(local);
+	session->uploader().setPausedState(
+		local.newId,
+		session->uploader().isPaused());
 
 	if (file->batch) {
 		if (!local.itemToEdit) {

@@ -156,7 +156,9 @@ public:
 	void finishInit();
 
 	void unpause();
+	void resetPauseIfIdle();
 	void stopSessions();
+	void setPausedState(FullMsgId itemId, bool paused);
 
 	[[nodiscard]] int pendingResumeCount() const;
 
@@ -169,6 +171,7 @@ public:
 	[[nodiscard]] bool anyUploadsPaused() const;
 	[[nodiscard]] bool anyActiveUploads() const;
 	[[nodiscard]] bool isPaused() const;
+	[[nodiscard]] bool isUploadPaused(FullMsgId itemId) const;
 	[[nodiscard]] int queueSize() const;
 	[[nodiscard]] bool wasUploaded(FullMsgId itemId) const;
 	[[nodiscard]] bool allFinished() const;
@@ -184,6 +187,7 @@ public:
 	[[nodiscard]] QString firstUploadName() const;
 	[[nodiscard]] QString firstPendingUploadName() const;
 	void pauseAllUploads();
+	void offerResumePaused();
 	void resumeAllUploads();
 	void queueResumeForLater();
 
@@ -212,8 +216,11 @@ public:
 		int64 started = 0;
 		int jobIndex = 0;
 		uint64 batchId = 0;
+		uint64 resumeTransferId = 0;
 	};
 	[[nodiscard]] const std::vector<FinishedUpload> &finishedUploadList() const;
+	[[nodiscard]] const base::flat_map<FullMsgId, FinishedUpload>
+		&awaitingFinishedUploads() const;
 
 	struct ExternalUpload {
 		FullMsgId itemId;
@@ -224,24 +231,20 @@ public:
 		bool paused = false;
 		uint64 batchId = 0;
 		Fn<void()> cancel;
+		Fn<void(bool)> setPaused;
+		Fn<void()> saveResume;
 	};
 	void setExternalUpload(ExternalUpload info);
 	void updateExternalUpload(FullMsgId itemId, int64 offset);
 	void setExternalUploadCancel(FullMsgId itemId, Fn<void()> cancel);
+	void setExternalUploadPause(FullMsgId itemId, Fn<void(bool)> setPaused);
+	void setExternalUploadSaveResume(FullMsgId itemId, Fn<void()> saveResume);
 	void removeExternalUpload(FullMsgId itemId);
+	void finishExternalUpload(FullMsgId itemId, FullMsgId realId);
 
 private:
 	struct Entry;
 	struct Request;
-	struct ResumeEntry {
-		QString filePath;
-		int64 fileSize = 0;
-		ushort partsSent = 0;
-		int64 sentSize = 0;
-		PeerId peerId;
-		uint64 fileId = 0;
-		MsgId topicRootId = 0;
-	};
 
 	enum class SendResult : uchar {
 		Success,
@@ -312,7 +315,11 @@ private:
 		int progress = 0);
 
 	void saveResumeState(bool force = false);
-	void clearResumeState(PeerId peerId, const QString &filePath);
+	void clearResumeState(
+		PeerId peerId,
+		uint64 transferId,
+		const QString &filePath);
+	void clearAlbumResume(const Entry &entry);
 	Fn<std::optional<QByteArray>()> serializeFinishedUploads();
 	void loadFinishedUploadsFromAccount();
 	void commitFinishedUpload(FinishedUpload &&upload);

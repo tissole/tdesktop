@@ -257,6 +257,10 @@ bool PhotoData::uploading() const {
 	return (uploadingData != nullptr);
 }
 
+bool PhotoData::uploadPaused() const {
+	return uploadingData && uploadingData->paused;
+}
+
 Image *PhotoData::getReplyPreview(
 		Data::FileOrigin origin,
 		not_null<PeerData*> context,

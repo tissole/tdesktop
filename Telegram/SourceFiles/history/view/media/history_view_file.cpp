@@ -16,7 +16,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "data/data_document.h"
 #include "data/data_file_click_handler.h"
+#include "data/data_media_types.h"
 #include "data/data_session.h"
+#include "main/main_session.h"
+#include "storage/file_upload.h"
 #include "styles/style_chat.h"
 
 namespace HistoryView {
@@ -153,6 +156,19 @@ void File::checkAnimationFinished() const {
 		}
 	}
 }
+
+bool File::dataPaused() const {
+	if (dataFinished()) {
+		return false;
+	}
+	const auto media = _realParent->media();
+	if (media && media->uploadPaused()) {
+		return true;
+	}
+	return _realParent->history()->session().uploader().isUploadPaused(
+		_realParent->fullId());
+}
+
 void File::setDocumentLinks(
 		not_null<DocumentData*> document,
 		not_null<HistoryItem*> realParent,

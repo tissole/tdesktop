@@ -5,6 +5,8 @@
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QFile>
+#include <range/v3/algorithm/remove.hpp>
+#include <range/v3/algorithm/remove_if.hpp>
 
 namespace BotUse {
 namespace {
@@ -63,6 +65,8 @@ void Uploader::upload(
 		source.name,
 		source.id,
 		source.photo,
+		source.resumeParts,
+		source.resumePartSize,
 		[=](MTPInputFile file) {
 			mediaReady(operation, source, std::move(file), done);
 		});
@@ -75,6 +79,8 @@ void Uploader::uploadFile(
 		QString name,
 		uint64 mediaId,
 		bool photo,
+		int resumeParts,
+		int resumePartSize,
 		Fn<void(MTPInputFile)> done) {
 	auto state = std::make_shared<File>();
 	state->operation = operation;
@@ -84,6 +90,9 @@ void Uploader::uploadFile(
 	state->mediaId = mediaId;
 	state->photo = photo;
 	state->done = std::move(done);
+	if (mediaId) {
+		state->id = mediaId;
+	}
 	if (!state->bytes.isEmpty()) {
 		state->size = state->bytes.size();
 	} else {
@@ -101,27 +110,131 @@ void Uploader::uploadFile(
 	}
 	state->parts = int((state->size + kPartSize - 1) / kPartSize);
 	operation->result.total += state->size;
+	const auto parts = std::min(resumeParts, state->parts);
+	const auto resumeValid = (resumeParts > 0)
+		&& (resumePartSize == 0 || resumePartSize == kPartSize);
+	if (resumeValid) {
+		const auto offset = std::min(
+			state->size,
+			int64(parts) * kPartSize);
+		if (!state->bytes.isEmpty()) {
+			state->next = parts;
+			state->uploaded = offset;
+			operation->result.uploaded += offset;
+			if (state->size <= kBigFile) {
+				state->hash.addData(
+					state->bytes.constData(),
+					int(offset));
+			}
+		} else {
+			if (!state->file.seek(offset)) {
+				_client->finish(
+					operation,
+					OperationState::Failed,
+					{ u"FILE_CHANGED"_q });
+				return;
+			}
+			if (state->size <= kBigFile) {
+				const auto prefix = state->file.read(offset);
+				if (prefix.size() != offset) {
+					_client->finish(
+						operation,
+						OperationState::Failed,
+						{ u"FILE_CHANGED"_q });
+					return;
+				}
+				state->hash.addData(prefix);
+				if (!state->file.seek(offset)) {
+					_client->finish(
+						operation,
+						OperationState::Failed,
+						{ u"FILE_CHANGED"_q });
+					return;
+				}
+			}
+			state->next = parts;
+			state->uploaded = offset;
+			operation->result.uploaded += offset;
+		}
+	}
 	_inFlight = { };
 	_sessionsUsed = 0;
 	_nextSendAt = 0;
 	_paceRemainder = 0;
+	_files.push_back(state);
 	sendParts(state);
+}
+
+void Uploader::setPaused(
+		const std::shared_ptr<Operation> &operation,
+		bool paused) {
+	if (paused) {
+		_waiting.reset();
+		_nextTimer.cancel();
+		return;
+	}
+	const auto matching = [&] {
+		auto result = std::vector<std::shared_ptr<File>>();
+		for (const auto &file : _files) {
+			if (file->operation == operation) {
+				result.push_back(file);
+			}
+		}
+		return result;
+	}();
+	for (const auto &file : matching) {
+		sendParts(file);
+	}
+}
+
+void Uploader::dropFile(const std::shared_ptr<File> &file) {
+	_files.erase(ranges::remove(_files, file), end(_files));
+}
+
+void Uploader::forget(const std::shared_ptr<Operation> &operation) {
+	const auto waiting = _waiting.lock();
+	if (waiting && waiting->operation == operation) {
+		_waiting.reset();
+		_nextTimer.cancel();
+	}
+	_files.erase(ranges::remove_if(_files, [&](const auto &file) {
+		return file->operation == operation;
+	}), end(_files));
 }
 
 void Uploader::sendParts(std::shared_ptr<File> file) {
 	if (!_client->active(file->operation) || file->completed) {
+		dropFile(file);
+		return;
+	}
+	if (file->operation->paused) {
+		_waiting.reset();
+		_nextTimer.cancel();
 		return;
 	}
 	if (file->next == file->parts && !file->pending) {
 		file->completed = true;
 		_nextTimer.cancel();
 		_waiting.reset();
+		if (file->mediaId && file->operation->progress) {
+			file->operation->progress({
+				.id = file->mediaId,
+				.photo = file->photo,
+				.offset = file->uploaded,
+				.size = file->size,
+			});
+			if (!_client->active(file->operation)) {
+				dropFile(file);
+				return;
+			}
+		}
 		const auto input = file->size > kBigFile
 			? MTPInputFile(MTP_inputFileBig(
 				MTP_long(file->id), MTP_int(file->parts), MTP_string(file->name)))
 			: MTPInputFile(MTP_inputFile(
 				MTP_long(file->id), MTP_int(file->parts), MTP_string(file->name),
 				MTP_string(QString::fromLatin1(file->hash.result().toHex()))));
+		dropFile(file);
 		file->done(input);
 		return;
 	}
@@ -150,6 +263,7 @@ void Uploader::sendParts(std::shared_ptr<File> file) {
 			? file->file.read(size)
 			: file->bytes.mid(qsizetype(part) * kPartSize, size);
 		if (bytes.size() != size) {
+			dropFile(file);
 			_client->finish(file->operation, OperationState::Failed, { u"FILE_CHANGED"_q });
 			return;
 		}
@@ -215,6 +329,10 @@ void Uploader::partDone(
 		int size,
 		const MTPBool &result) {
 	if (result.type() != mtpc_boolTrue) {
+		if (session < _sessionsUsed) {
+			_inFlight[session] = std::max(_inFlight[session] - size, 0);
+		}
+		dropFile(file);
 		_client->finish(file->operation, OperationState::Failed, { u"UPLOAD_PART_REJECTED"_q });
 		return;
 	}
@@ -263,7 +381,7 @@ void Uploader::mediaReady(
 	if (source.thumbnail.isEmpty()) {
 		finish(std::nullopt);
 	} else {
-		uploadFile(operation, {}, source.thumbnail, u"thumb.jpg"_q, 0, false,
+		uploadFile(operation, {}, source.thumbnail, u"thumb.jpg"_q, 0, false, 0, 0,
 			[=](MTPInputFile thumb) { finish(std::move(thumb)); });
 	}
 }

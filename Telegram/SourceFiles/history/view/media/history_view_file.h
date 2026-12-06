@@ -9,7 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "history/view/media/history_view_media.h"
 #include "ui/effects/animations.h"
-#include "ui/effects/radial_animation.h"
+#include "ui/effects/radial_animation_paused.h"
 
 class FileClickHandler;
 
@@ -81,6 +81,11 @@ protected:
 
 	bool isRadialAnimation() const {
 		if (_animation) {
+			if (dataPaused()) {
+				_animation->radial.pause(dataProgress());
+				return true;
+			}
+			_animation->radial.resume();
 			if (_animation->radial.animating()) {
 				return true;
 			}
@@ -101,6 +106,7 @@ protected:
 	virtual float64 dataProgress() const = 0;
 	virtual bool dataFinished() const = 0;
 	virtual bool dataLoaded() const = 0;
+	[[nodiscard]] bool dataPaused() const;
 
 	struct AnimationData {
 		template <typename Callback>
@@ -109,7 +115,7 @@ protected:
 		}
 
 		Ui::Animations::Simple a_thumbOver;
-		Ui::RadialAnimation radial;
+		Ui::PausableRadialAnimation radial;
 	};
 	mutable std::unique_ptr<AnimationData> _animation;
 

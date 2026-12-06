@@ -94,6 +94,27 @@ void Client::cancel(OperationId id) {
 	}
 }
 
+void Client::setPaused(OperationId id, bool paused) {
+	const auto apply = [&](const Op &operation) {
+		if (operation->result.operation != id) {
+			return false;
+		}
+		operation->paused = paused;
+		if (_uploader && _active == operation) {
+			_uploader->setPaused(operation, paused);
+		}
+		return true;
+	};
+	if (_active && apply(_active)) {
+		return;
+	}
+	for (const auto &operation : _queue) {
+		if (apply(operation)) {
+			return;
+		}
+	}
+}
+
 void Client::stop() {
 	while (!_queue.empty()) {
 		cancel(_queue.front()->result.operation);
@@ -1073,6 +1094,9 @@ void Client::finish(const Op &operation, OperationState state, Error error) {
 	if (!active(operation)) { return; }
 	operation->finishing = true;
 	for (const auto id : base::take(operation->requests)) { _sender->request(id).cancel(); }
+	if (_uploader) {
+		_uploader->forget(operation);
+	}
 	operation->result.state = state;
 	operation->result.error = std::move(error);
 	crl::on_main(this, [=] {

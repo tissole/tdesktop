@@ -8,7 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "ui/wrap/slide_wrap.h"
-#include "ui/effects/radial_animation.h"
+#include "ui/effects/radial_animation_paused.h"
 #include "ui/widgets/shadow.h"
 #include "ui/text/text.h"
 
@@ -54,6 +54,7 @@ struct DownloadBarContent {
 	int64 uploadTotal = 0;
 	int64 uploadSingleReady = 0;
 	int64 uploadSingleTotal = 0;
+	bool uploadPaused = false;
 };
 
 class DownloadBar final {
@@ -98,7 +99,7 @@ private:
 	QImage _thumbnailDone;
 	Text::String _title;
 	Text::String _info;
-	RadialAnimation _radial;
+	PausableRadialAnimation _radial;
 	int64 _lastUploadSize = 0;
 
 };

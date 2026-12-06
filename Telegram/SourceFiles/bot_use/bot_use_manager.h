@@ -159,6 +159,7 @@ public:
 		std::vector<FullMsgId> messages,
 		Completion done = {});
 	void cancel(OperationId operation);
+	void setPaused(OperationId operation, bool paused);
 
 	[[nodiscard]] DownloadId download(
 		DownloadRequest request,

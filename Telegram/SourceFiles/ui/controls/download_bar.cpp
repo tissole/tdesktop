@@ -78,10 +78,15 @@ void DownloadBar::show(DownloadBarContent &&content) {
 	if (allFinished) {
 		return;
 	}
-	if (!_radial.animating()) {
-		_radial.start(computeProgress());
-	}
 	_content = content;
+	if (_content.uploadPaused) {
+		_radial.pause(computeProgress());
+	} else {
+		_radial.resume();
+		if (!_radial.animating()) {
+			_radial.start(computeProgress());
+		}
+	}
 	const auto finished = (_content.done == _content.count)
 		&& (_content.uploadDone == _content.uploadCount)
 		&& (_content.efDone == _content.efCount)

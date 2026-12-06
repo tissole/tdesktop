@@ -28,6 +28,9 @@ constexpr auto kMaxBytesPerSession = 1024 * 1024;
 constexpr auto kResumeSaveProgress = 32 * 1024 * 1024;
 constexpr auto kResumeSaveInterval = crl::time(2000);
 
+// Photos are uploaded in small parts; the part size is part of a resume record.
+constexpr auto kPhotoPartSize = 32 * 1024;
+
 // The progress text is printed in whole units, so refresh it per unit.
 [[nodiscard]] constexpr std::int64_t ProgressUiStep(std::int64_t total) {
 	constexpr auto kKb = std::int64_t(1024);

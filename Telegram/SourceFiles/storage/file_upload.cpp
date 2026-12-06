@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "storage/file_upload_limits.h"
 #include "api/api_editing.h"
+#include "api/api_sending.h"
 #include "api/api_send_progress.h"
 #include "base/random.h"
 #include "base/unixtime.h"
@@ -19,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_folder_archive.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_media_types.h"
 #include "data/data_photo.h"
 #include "data/data_session.h"
 #include "data/data_msg_id.h"
@@ -158,6 +160,8 @@ struct Uploader::Entry {
 	// Per-item pause: paused entries are skipped by the send loop and stay
 	// visible in the Uploads tab until the user resumes them explicitly.
 	bool paused = false;
+	bool skipThumb = false;
+	bool finishOnRestore = false;
 
 	int64 lastProgressUiStep = -1;
 };
@@ -197,11 +201,36 @@ Uploader::Entry::Entry(
 		|| file->type == SendMediaType::Audio
 		|| file->type == SendMediaType::Round) {
 		setDocSize(file->filesize);
-		docPartsSent = ushort(startPartsSent);
-	}
-	partsSent = ushort(startPartsSent);
-	if (docPartsSent > 0 && docPartSize > 0) {
-		docSentSize = int64(docPartsSent) * int64(docPartSize);
+		if (file->resumePartSize > 0
+			&& file->resumePartSize != docPartSize) {
+			docPartsSent = 0;
+			docSentSize = 0;
+		} else {
+			docPartsSent = ushort(startPartsSent);
+			docSentSize = file->resumeSentSize;
+			partsSent = ushort(std::min(
+				file->resumeThumbPartsSent,
+				int(parts->size())));
+			sentSize = file->resumeThumbSentSize;
+			if (docSize > 0 && docSentSize >= docSize) {
+				// Fully sent already; finish without re-sending while paused.
+				docPartsSent = docPartsCount;
+				docSentSize = docSize;
+				partsSent = ushort(parts->size());
+				skipThumb = !file->resumeThumbValid;
+				finishOnRestore = true;
+			}
+		}
+	} else if (file->type == SendMediaType::Photo) {
+		if (file->resumePartSize > 0
+			&& file->resumePartSize != UploadLimits::kPhotoPartSize) {
+			partsSent = 0;
+			sentSize = 0;
+		} else {
+			partsSent = ushort(startPartsSent);
+			sentSize = file->resumeSentSize;
+			finishOnRestore = (partsSent >= parts->size());
+		}
 	}
 }
 
@@ -318,6 +347,10 @@ session->data().itemIdChanged(
 				// transfer-manager Upload tab never shows them.
 			} else if (IsServerMsgId(change.newId.msg)) {
 				awaiting.itemId = change.newId;
+				clearResumeState(
+					awaiting.itemId.peer,
+					awaiting.resumeTransferId,
+					awaiting.filename);
 				commitFinishedUpload(std::move(awaiting));
 			} else {
 				awaiting.itemId = change.newId;
@@ -576,12 +609,14 @@ void Uploader::upload(
 		bool startPaused) {
 	Core::App().downloadManager().noteUploadActivity();
 	auto preparing = false;
+	auto uploadState = (Data::UploadState*)nullptr;
 	if (file->type == SendMediaType::Photo) {
 		const auto photo = session().data().processPhoto(
 			file->photo,
 			file->photoThumbs);
 		photo->uploadingData = std::make_unique<Data::UploadState>(
 			file->partssize);
+		uploadState = photo->uploadingData.get();
 	} else if (file->type == SendMediaType::File
 		|| file->type == SendMediaType::ThemeFile
 		|| file->type == SendMediaType::Audio
@@ -596,6 +631,7 @@ void Uploader::upload(
 					file->thumbbytes));
 		document->uploadingData = std::make_unique<Data::UploadState>(
 			document->size);
+		uploadState = document->uploadingData.get();
 		preparing = (file->animationJob != nullptr)
 			|| (file->videoSource != nullptr)
 			|| (file->archive != nullptr);
@@ -654,9 +690,19 @@ void Uploader::upload(
 	}
 	const auto newJob = _queue.empty();
 	_queue.push_back(Entry(itemId, file, resumeFromParts));
+	if (uploadState) {
+		const auto uploaded = (file->type == SendMediaType::Photo)
+			? _queue.back().sentSize
+			: _queue.back().docSentSize;
+		const auto total = (uploadState->size > 0)
+			? uploadState->size
+			: uploaded;
+		uploadState->offset = std::min(uploaded, total);
+	}
 	if (startPaused) {
 		_queue.back().paused = true;
 	}
+	setPausedState(itemId, startPaused);
 	if (newJob) {
 		++_jobId;
 	}
@@ -675,6 +721,14 @@ void Uploader::upload(
 	if (preparing) {
 		_queue.back().preparing = true;
 		startTranscode(itemId);
+	} else if (_queue.back().finishOnRestore) {
+		// The local placeholder is added right after this call returns.
+		crl::on_main(this, [=] {
+			maybeFinishFront();
+			if (!_nextTimer.isActive()) {
+				maybeSend();
+			}
+		});
 	} else {
 		maybeFinishFront();
 		if (!_nextTimer.isActive()) {
@@ -918,6 +972,7 @@ void Uploader::failed(FullMsgId itemId) {
 	const auto i = ranges::find(_queue, itemId, &Entry::itemId);
 	QString failedFilePath;
 	uint64 failedFileId = 0;
+	uint64 failedTransferId = 0;
 	if (i != end(_queue)) {
 		if (i->cancelPreparing) {
 			i->cancelPreparing->store(true);
@@ -927,6 +982,7 @@ void Uploader::failed(FullMsgId itemId) {
 		_uploadListChanges.fire(rpl::empty_value{});
 		failedFilePath = entry.file ? entry.file->filepath : QString();
 		failedFileId = entry.file ? entry.file->id : 0;
+		failedTransferId = entry.file ? entry.file->resumeTransferId : 0;
 		notifyFailed(entry);
 	} else if (const auto coverId = _videoIdToCoverId.take(itemId)) {
 		if (const auto video = _videoWaitingCover.take(*coverId)) {
@@ -948,7 +1004,7 @@ void Uploader::failed(FullMsgId itemId) {
 		_documentFailed.fire_copy(video->fullId);
 	}
 	if (!failedFilePath.isEmpty()) {
-		clearResumeState(itemId.peer, failedFilePath);
+		clearResumeState(itemId.peer, failedTransferId, failedFilePath);
 	}
 	cancelRequests(itemId);
 	maybeFinishFront();
@@ -974,6 +1030,7 @@ void Uploader::failed(FullMsgId itemId) {
 		}
 		_uploadPendingByItem.erase(it);
 	}
+	resetPauseIfIdle();
 }
 
 void Uploader::notifyFailed(const Entry &entry) {
@@ -1312,7 +1369,12 @@ void Uploader::cancel(FullMsgId itemId) {
 		if (cancel) {
 			cancel();
 		}
+		resetPauseIfIdle();
 		return;
+	}
+	if (const auto i = ranges::find(_queue, itemId, &Entry::itemId);
+		i != end(_queue)) {
+		clearAlbumResume(*i);
 	}
 	failed(itemId);
 }
@@ -1338,17 +1400,74 @@ void Uploader::cancelAll() {
 }
 
 void Uploader::pause(FullMsgId itemId) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i != end(_externalUploads)) {
+		i->paused = true;
+		if (i->setPaused) {
+			i->setPaused(true);
+		}
+		setPausedState(itemId, true);
+		saveResumeState(true);
+		notifyListChanged();
+		return;
+	}
+	auto found = false;
 	for (auto &entry : _queue) {
 		if (entry.itemId == itemId) {
 			entry.paused = true;
+			found = true;
 		}
 	}
+	if (found) {
+		setPausedState(itemId, true);
+	}
+}
+
+void Uploader::setPausedState(FullMsgId itemId, bool paused) {
+	const auto item = session().data().message(itemId);
+	const auto media = item ? item->media() : nullptr;
+	if (!media) {
+		return;
+	}
+	const auto state = [&]() -> Data::UploadState* {
+		if (const auto photo = media->photo()) {
+			return photo->uploadingData.get();
+		} else if (const auto document = media->document()) {
+			return document->uploadingData.get();
+		}
+		return nullptr;
+	}();
+	if (!state || state->paused == paused) {
+		return;
+	}
+	state->paused = paused;
+	session().data().requestItemRepaint(item);
+}
+
+void Uploader::resetPauseIfIdle() {
+	if (!_paused || anyUploads() || pendingResumeCount() > 0) {
+		return;
+	}
+	_paused = false;
+	notifyListChanged();
 }
 
 void Uploader::unpause() {
 	for (auto &entry : _queue) {
 		entry.paused = false;
+		setPausedState(entry.itemId, false);
 	}
+	for (auto &entry : _externalUploads) {
+		entry.paused = false;
+		if (entry.setPaused) {
+			entry.setPaused(false);
+		}
+		setPausedState(entry.itemId, false);
+	}
+	notifyListChanged();
 	maybeFinishFront();
 	maybeSend();
 }
@@ -1565,16 +1684,12 @@ void Uploader::removeDcIndex() {
 void Uploader::maybeFinishFront() {
 	auto safe = begin(_queue);
 	while (safe != end(_queue)) {
-		if (safe->paused) {
-			++safe;
-			continue;
-		}
 		if (safe->partsSent >= safe->parts->size()
 			&& safe->docPartsSent >= safe->docPartsCount
 			&& !safe->partsWaiting
 			&& !safe->docPartsWaiting) {
-			// Any completed entry is finalized, not only the front one: a
-			// paused entry in front of it must not postpone its completion.
+			// Finish every complete entry, paused ones included: all parts are
+			// already sent, so a resume cannot add anything.
 			finishEntry(safe);
 			safe = begin(_queue);
 		} else {
@@ -1586,12 +1701,10 @@ void Uploader::maybeFinishFront() {
 void Uploader::finishEntry(std::vector<Entry>::iterator i) {
 	Expects(i != end(_queue));
 
+	saveResumeState(true);
 	auto entry = std::move(*i);
 	_queue.erase(i);
 	_uploadListChanges.fire(rpl::empty_value{});
-	if (entry.file) {
-		clearResumeState(entry.itemId.peer, entry.file->filepath);
-	}
 	if (entry.file) {
 		auto started = int64(base::unixtime::now()) * 1000;
 		if (const auto item = session().data().message(entry.itemId)) {
@@ -1603,8 +1716,13 @@ void Uploader::finishEntry(std::vector<Entry>::iterator i) {
 			.started = started,
 			.jobIndex = entry.jobIndex,
 			.batchId = UploadBatchId(entry.file),
+			.resumeTransferId = entry.file->resumeTransferId,
 		};
 		if (IsServerMsgId(entry.itemId.msg)) {
+			clearResumeState(
+				entry.itemId.peer,
+				entry.file->resumeTransferId,
+				entry.file->filepath);
 			commitFinishedUpload(std::move(info));
 		} else {
 			_awaitingFinishedUploads.emplace(
@@ -1613,6 +1731,7 @@ void Uploader::finishEntry(std::vector<Entry>::iterator i) {
 			if (!EnhancedForward::isEnhancedUpload(entry.itemId)) {
 				_jobCounterChanged.fire({});
 			}
+			notifyListChanged();
 		}
 	}
 
@@ -1697,7 +1816,7 @@ void Uploader::finishEntry(std::vector<Entry>::iterator i) {
 				MTP_string(entry.file->filename),
 				MTP_bytes(docMd5));
 		const auto thumb = [&]() -> std::optional<MTPInputFile> {
-			if (entry.parts->empty()) {
+			if (entry.parts->empty() || entry.skipThumb) {
 				return std::nullopt;
 			}
 			const auto thumbFilename = entry.file->thumbname;
@@ -1768,6 +1887,7 @@ void Uploader::finishEntry(std::vector<Entry>::iterator i) {
 			_uploadPendingByItem.erase(it);
 		}
 	}
+	resetPauseIfIdle();
 }
 
 void Uploader::partFailed(const MTP::Error &error, mtpRequestId requestId) {
@@ -1989,32 +2109,94 @@ void Uploader::saveResumeState(bool force) {
 	_lastResumeSavedSent = sent;
 	auto &db = Core::App().downloadManager().dedupDb();
 	for (const auto &entry : _queue) {
-		if (!entry.file || entry.file->filepath.isEmpty()
-			|| IsEnhancedForwardTempPath(entry.file->filepath)
-			|| EnhancedForward::isEnhancedUpload(entry.itemId)) {
+		const auto &file = entry.file;
+		if (!file || file->filepath.isEmpty()
+			|| IsEnhancedForwardTempPath(file->filepath)
+			|| EnhancedForward::isEnhancedUpload(entry.itemId)
+			|| entry.preparing) {
 			continue;
 		}
-		const auto topicRootId = entry.file->to.replyTo.topicRootId;
-		db.insertUlResume({
-			.sessionId = session().uniqueId(),
-			.peerId = entry.itemId.peer.value,
-			.path = entry.file->filepath,
-			.partsSent = int(std::max(
-				entry.partsSent - entry.partsWaiting,
-				entry.docPartsSent - entry.docPartsWaiting)),
-			.sentSize = entry.docSentSize,
-			.fileId = entry.file->id,
-			.topicRootId = topicRootId.bare,
-		});
+		const auto type = file->type;
+		const auto document = (type == SendMediaType::File
+			|| type == SendMediaType::ThemeFile
+			|| type == SendMediaType::Audio
+			|| type == SendMediaType::Round);
+		if (type != SendMediaType::Photo && !document) {
+			continue;
+		}
+		if (!file->resumeTransferId) {
+			file->resumeTransferId = base::RandomValue<uint64>()
+				& 0x7FFFFFFFFFFFFFFFULL;
+		}
+		const auto thumbPartsSent = std::max(
+			int(entry.partsSent) - int(entry.partsWaiting),
+			0);
+		const auto docPartsSent = std::max(
+			int(entry.docPartsSent) - int(entry.docPartsWaiting),
+			0);
+		const auto partSize = document
+			? entry.docPartSize
+			: int(UploadLimits::kPhotoPartSize);
+		db.insertUlResume(MakeUlResumeRecord(
+			*file,
+			session().uniqueId(),
+			entry.itemId.peer.value,
+			file->to.options.botUse,
+			partSize,
+			thumbPartsSent,
+			entry.sentSize,
+			document ? docPartsSent : 0,
+			document ? entry.docSentSize : 0));
+	}
+	for (const auto &entry : _externalUploads) {
+		if (force && entry.saveResume) {
+			entry.saveResume();
+		}
 	}
 }
 
-void Uploader::clearResumeState(PeerId peerId, const QString &filePath) {
+void Uploader::clearResumeState(
+		PeerId peerId,
+		uint64 transferId,
+		const QString &filePath) {
 	ResumeActivePaths().erase(filePath);
-	Core::App().downloadManager().dedupDb().removeUlResume(
-		session().uniqueId(),
-		peerId.value,
-		filePath);
+	auto &db = Core::App().downloadManager().dedupDb();
+	if (transferId) {
+		db.removeUlResumeById(session().uniqueId(), transferId);
+	} else {
+		db.removeUlResume(
+			session().uniqueId(),
+			peerId.value,
+			0,
+			filePath);
+	}
+	resetPauseIfIdle();
+}
+
+void Uploader::clearAlbumResume(const Entry &entry) {
+	const auto album = entry.file ? entry.file->album.lock() : nullptr;
+	if (!album) {
+		return;
+	}
+	auto &db = Core::App().downloadManager().dedupDb();
+	const auto records = db.loadAllUlResume(session().uniqueId());
+	for (const auto &record : records) {
+		if (record.albumGroupId != album->groupId) {
+			continue;
+		}
+		const auto active = ranges::any_of(_queue, [&](const Entry &e) {
+			return e.file
+				&& e.file->resumeTransferId
+				&& e.file->resumeTransferId == record.transferId;
+		});
+		if (!active) {
+			db.removeUlResume(
+				record.sessionId,
+				record.peerId,
+				record.transferId,
+				record.path);
+		}
+	}
 }
 
 int Uploader::pendingResumeCount() const {
@@ -2024,12 +2206,7 @@ int Uploader::pendingResumeCount() const {
 		if (IsEnhancedForwardTempPath(record.path)) {
 			continue;
 		}
-		QFileInfo info(record.path);
-		if (!info.exists()) {
-			continue;
-		}
-		if (info.size() <= record.sentSize) {
-			db.removeUlResume(record.sessionId, record.peerId, record.path);
+		if (!QFileInfo::exists(record.path)) {
 			continue;
 		}
 		++count;
@@ -2058,7 +2235,8 @@ bool Uploader::anyUploads() const {
 }
 
 bool Uploader::anyUploadsPaused() const {
-	return ranges::any_of(_queue, &Entry::paused)
+	return _paused
+		|| ranges::any_of(_queue, &Entry::paused)
 		|| ranges::any_of(_externalUploads, &ExternalUpload::paused);
 }
 
@@ -2074,12 +2252,27 @@ bool Uploader::isPaused() const {
 	return _paused;
 }
 
+bool Uploader::isUploadPaused(FullMsgId itemId) const {
+	for (const auto &entry : _queue) {
+		if (entry.itemId == itemId) {
+			return entry.paused;
+		}
+	}
+	for (const auto &entry : _externalUploads) {
+		if (entry.itemId == itemId) {
+			return entry.paused;
+		}
+	}
+	return false;
+}
+
 int Uploader::queueSize() const {
 	return int(_queue.size() + _externalUploads.size());
 }
 
 bool Uploader::wasUploaded(FullMsgId itemId) const {
-	return _finishedUploads.contains(itemId);
+	return _finishedUploads.contains(itemId)
+		|| _awaitingFinishedUploads.contains(itemId);
 }
 
 int Uploader::anyFinishedUploads() const {
@@ -2131,6 +2324,12 @@ rpl::producer<> Uploader::jobCounterChanged() const {
 }
 
 void Uploader::clearFinishedUploads() {
+	for (const auto &[itemId, upload] : _awaitingFinishedUploads) {
+		clearResumeState(
+			itemId.peer,
+			upload.resumeTransferId,
+			upload.filename);
+	}
 	_finishedUploads.clear();
 	_finishedUploadsList.clear();
 	_awaitingFinishedUploads.clear();
@@ -2156,7 +2355,19 @@ const std::vector<Uploader::FinishedUpload> &Uploader::finishedUploadList() cons
 	return _finishedUploadsList;
 }
 
+const base::flat_map<FullMsgId, Uploader::FinishedUpload>
+&Uploader::awaitingFinishedUploads() const {
+	return _awaitingFinishedUploads;
+}
+
 void Uploader::removeFinishedUpload(FullMsgId itemId) {
+	if (const auto i = _awaitingFinishedUploads.find(itemId);
+		i != end(_awaitingFinishedUploads)) {
+		clearResumeState(
+			i->second.itemId.peer,
+			i->second.resumeTransferId,
+			i->second.filename);
+	}
 	_finishedUploads.erase(itemId);
 	_finishedUploadsList.erase(
 		ranges::remove(_finishedUploadsList, itemId, &FinishedUpload::itemId),
@@ -2226,6 +2437,10 @@ void Uploader::setExternalUpload(ExternalUpload info) {
 		_externalUploads,
 		info.itemId,
 		&ExternalUpload::itemId);
+	const auto wasPaused = (i != end(_externalUploads)) && i->paused;
+	if (_paused || wasPaused) {
+		info.paused = true;
+	}
 	if (i != end(_externalUploads)) {
 		*i = std::move(info);
 	} else {
@@ -2249,6 +2464,7 @@ void Uploader::updateExternalUpload(FullMsgId itemId, int64 offset) {
 		.size = i->total,
 		.partSize = 0,
 	};
+	saveResumeState();
 }
 
 void Uploader::setExternalUploadCancel(
@@ -2263,6 +2479,38 @@ void Uploader::setExternalUploadCancel(
 	}
 }
 
+void Uploader::setExternalUploadPause(
+		FullMsgId itemId,
+		Fn<void(bool)> setPaused) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i == end(_externalUploads)) {
+		return;
+	}
+	i->setPaused = std::move(setPaused);
+	if (i->paused) {
+		if (i->setPaused) {
+			i->setPaused(true);
+		}
+		setPausedState(itemId, true);
+	}
+}
+
+void Uploader::setExternalUploadSaveResume(
+		FullMsgId itemId,
+		Fn<void()> saveResume) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i == end(_externalUploads)) {
+		return;
+	}
+	i->saveResume = std::move(saveResume);
+}
+
 void Uploader::removeExternalUpload(FullMsgId itemId) {
 	const auto i = ranges::find(
 		_externalUploads,
@@ -2273,6 +2521,38 @@ void Uploader::removeExternalUpload(FullMsgId itemId) {
 	}
 	_externalUploads.erase(i);
 	notifyListChanged();
+	resetPauseIfIdle();
+}
+
+void Uploader::finishExternalUpload(FullMsgId itemId, FullMsgId realId) {
+	const auto i = ranges::find(
+		_externalUploads,
+		itemId,
+		&ExternalUpload::itemId);
+	if (i == end(_externalUploads)) {
+		return;
+	}
+	auto entry = std::move(*i);
+	_externalUploads.erase(i);
+	if (!IsServerMsgId(realId.msg)) {
+		notifyListChanged();
+		resetPauseIfIdle();
+		return;
+	}
+	auto started = int64(base::unixtime::now()) * 1000;
+	if (const auto item = session().data().message(realId)) {
+		if (const auto date = int64(item->date()) * 1000) {
+			started = date;
+		}
+	}
+	commitFinishedUpload({
+		.itemId = realId,
+		.filename = entry.path,
+		.started = started,
+		.jobIndex = -1, // bot uploads never join the bottom-bar job counters
+		.batchId = entry.batchId,
+	});
+	resetPauseIfIdle();
 }
 
 std::vector<Uploader::UiPendingUpload> Uploader::pendingUploads() const {
@@ -2287,8 +2567,10 @@ std::vector<Uploader::UiPendingUpload> Uploader::pendingUploads() const {
 		auto info = UiPendingUpload();
 		info.filename = QFileInfo(record.path).fileName();
 		info.path = record.path;
-		info.total = QFileInfo(record.path).size();
-		info.sent = record.sentSize;
+		info.total = record.filesize
+			? record.filesize
+			: QFileInfo(record.path).size();
+		info.sent = record.sentSize + record.docSentSize;
 		info.itemId = FullMsgId(PeerId(record.peerId), MsgId(0));
 		result.push_back(std::move(info));
 	}
@@ -2339,12 +2621,25 @@ QString Uploader::firstPendingUploadName() const {
 }
 
 void Uploader::pauseAllUploads() {
+	_paused = true;
 	for (auto &entry : _queue) {
 		entry.paused = true;
+		setPausedState(entry.itemId, true);
 	}
-	_paused = true;
+	for (auto &entry : _externalUploads) {
+		entry.paused = true;
+		if (entry.setPaused) {
+			entry.setPaused(true);
+		}
+		setPausedState(entry.itemId, true);
+	}
 	Core::App().downloadManager().clearFingerprintCache();
 	saveResumeState(true);
+	notifyListChanged();
+}
+
+void Uploader::offerResumePaused() {
+	_paused = true;
 	notifyListChanged();
 }
 
@@ -2353,15 +2648,22 @@ void Uploader::resumeAllUploads() {
 	saveResumeState(true);
 	if (_queue.empty()) {
 		resumeEntriesFromDb();
-	} else {
-		unpause();
 	}
+	unpause();
 }
 
 void Uploader::queueResumeForLater() {
 	_paused = true;
 	for (auto &entry : _queue) {
 		entry.paused = true;
+		setPausedState(entry.itemId, true);
+	}
+	for (auto &entry : _externalUploads) {
+		entry.paused = true;
+		if (entry.setPaused) {
+			entry.setPaused(true);
+		}
+		setPausedState(entry.itemId, true);
 	}
 	saveResumeState(true);
 	resumeEntriesFromDb();
@@ -2369,145 +2671,122 @@ void Uploader::queueResumeForLater() {
 }
 
 void Uploader::resumeEntriesFromDb() {
-	auto toResume = QVector<Uploader::ResumeEntry>();
-	for (const auto &record : Core::App().downloadManager().dedupDb().loadAllUlResume(session().uniqueId())) {
-		auto entry = Uploader::ResumeEntry();
-		entry.filePath = record.path;
-		entry.fileSize = QFileInfo(record.path).size();
-		entry.partsSent = ushort(record.partsSent);
-		entry.sentSize = record.sentSize;
-		entry.peerId = PeerId(record.peerId);
-		entry.fileId = record.fileId;
-		if (!entry.fileId) {
-			entry.partsSent = 0;
-		}
-		entry.topicRootId = MsgId(record.topicRootId);
-		const auto alreadyQueued = ranges::any_of(_queue, [&](const Entry &e) {
-			return e.file && (e.file->filepath == entry.filePath);
-		});
-		if (!alreadyQueued
-			&& !IsResumeActive(entry.filePath)
-			&& !IsEnhancedForwardTempPath(entry.filePath)
-			&& QFileInfo::exists(entry.filePath)) {
-			ResumeActivePaths().emplace(entry.filePath);
-			toResume.push_back(entry);
-		}
-	}
-	if (toResume.empty()) {
-		return;
-	}
-	for (const auto &entry : toResume) {
-		const auto newId = FullMsgId(
-			entry.peerId,
-			session().data().nextLocalMessageId());
-		const auto fileId = entry.fileId
-			? entry.fileId
-			: base::RandomValue<uint64>();
-		auto file = MakePreparedFile(FilePrepareDescriptor{
-			kEmptyTaskId,
-			fileId,
-			SendMediaType::File,
-			FileLoadTo(
-				entry.peerId,
-				Api::SendOptions(),
-				FullReplyTo{ .topicRootId = entry.topicRootId },
-				MsgId()),
-		});
-		file->filepath = entry.filePath;
-		file->filesize = entry.fileSize;
-		file->filename = QFileInfo(entry.filePath).fileName();
-		file->filemime = Core::MimeTypeForFile(
-				QFileInfo(entry.filePath)).name();
-		const auto now = int(base::unixtime::now());
-		const auto docProto = MTP_document(
-			MTP_flags(0),
-			MTP_long(fileId),
-			MTP_long(0),
-			MTP_bytes(),
-			MTP_int(now),
-			MTP_string(file->filemime),
-			MTP_long(file->filesize),
-			MTP_vector<MTPPhotoSize>(),
-			MTPVector<MTPVideoSize>(),
-			MTP_int(0),
-			MTP_vector<MTPDocumentAttribute>({
-				MTP_documentAttributeFilename(
-					MTP_string(file->filename)),
-			}));
-		file->document = MTPDocument(docProto);
-
-		const auto peer = session().data().peer(entry.peerId);
-		if (peer) {
-			const auto history = session().data().history(peer);
-			const auto doc = session().data().processDocument(
-				file->document);
-			doc->uploadingData = std::make_unique<Data::UploadState>(
-				doc->size);
-			auto flags = NewMessageFlags(peer);
-		const auto channel = peer->asBroadcast();
-		if (channel) {
-			flags |= MessageFlag::Post;
-			flags |= MessageFlag::HasViews;
-			if (channel->addsSignature()) {
-				flags |= MessageFlag::HasPostAuthor;
-			}
-		}
-			if (!peer->amAnonymous()) {
-				flags |= MessageFlag::HasFromId;
-			}
-			if (entry.topicRootId) {
-				flags |= MessageFlag::HasReplyInfo;
-			}
-			const auto media = MTP_messageMediaDocument(
-				MTP_flags(MTPDmessageMediaDocument::Flag::f_document),
-				file->document,
-				MTPVector<MTPDocument>(),
-				MTPPhoto(),
-				MTPint(),
-				MTPint());
-		history->addNewLocalMessage({
-			.id = newId.msg,
-			.flags = flags,
-			.from = session().userPeerId(),
-			.replyTo = FullReplyTo{
-				.messageId = FullMsgId(
-					entry.peerId,
-					entry.topicRootId),
-				.topicRootId = entry.topicRootId,
-			},
-			.date = base::unixtime::now(),
-		}, TextWithEntities{}, media);
-		session().data().sendHistoryChangeNotifications();
-		session().changes().historyUpdated(
-			history,
-			Data::HistoryUpdate::Flag::MessageSent);
-		}
-		upload(newId, file, entry.partsSent, _paused);
-		if (!_queue.empty() && entry.sentSize > 0) {
-			_queue.back().docSentSize = entry.sentSize;
-		}
-		if (peer) {
-			const auto newDoc = session().data().document(file->id);
-			if (newDoc && newDoc->uploading()) {
-				newDoc->uploadingData->offset = std::min(
-					newDoc->uploadingData->size,
-					entry.sentSize);
-			}
-		}
-		LOG(("Uploader: resuming upload for %1").arg(entry.filePath));
-	}
-	auto totalSent = int64(0);
-	auto totalSize = int64(0);
-	for (const auto &e : _queue) {
-		totalSent += e.docSentSize + e.sentSize;
-		totalSize += e.file ? e.file->filesize : 0;
-	}
-	_uploadProgress = UploadFileProgress{
-		.fullId = FullMsgId(),
-		.offset = totalSent,
-		.size = totalSize,
-		.partSize = 0,
+	struct AlbumGroup {
+		uint64 groupId = 0;
+		int count = 0;
+		std::vector<Data::UlResumeRecord> records;
 	};
+	const auto sessionId = session().uniqueId();
+	auto &db = Core::App().downloadManager().dedupDb();
+	auto singles = std::vector<Data::UlResumeRecord>();
+	auto albums = std::vector<AlbumGroup>();
+	const auto albumGroup = [&](uint64 groupId) -> AlbumGroup& {
+		for (auto &group : albums) {
+			if (group.groupId == groupId) {
+				return group;
+			}
+		}
+		albums.push_back({ .groupId = groupId });
+		return albums.back();
+	};
+	for (auto &record : db.loadAllUlResume(sessionId)) {
+		if (record.botId
+			|| IsEnhancedForwardTempPath(record.path)
+			|| !QFileInfo::exists(record.path)) {
+			continue;
+		}
+		const auto alreadyQueued = ranges::any_of(_queue, [&](const Entry &e) {
+			return e.file
+				&& e.file->resumeTransferId
+				&& e.file->resumeTransferId == record.transferId;
+		});
+		if (alreadyQueued) {
+			continue;
+		}
+		if (!record.albumGroupId) {
+			singles.push_back(std::move(record));
+		} else {
+			auto &group = albumGroup(record.albumGroupId);
+			group.count = record.albumCount;
+			group.records.push_back(std::move(record));
+		}
+	}
+	const auto restore = [&](const Data::UlResumeRecord &record) {
+		auto file = RestorePreparedFile(record, kEmptyTaskId);
+		if (!file) {
+			db.removeUlResume(
+				sessionId,
+				record.peerId,
+				record.transferId,
+				record.path);
+			return std::shared_ptr<FilePrepareResult>();
+		}
+		if (!record.transferId) {
+			db.removeUlResume(sessionId, record.peerId, 0, record.path);
+		}
+		if (!file->resumeTransferId) {
+			file->resumeTransferId = base::RandomValue<uint64>()
+				& 0x7FFFFFFFFFFFFFFFULL;
+		}
+		ResumeActivePaths().emplace(file->filepath);
+		return file;
+	};
+	const auto send = [&](const std::shared_ptr<FilePrepareResult> &file) {
+		Api::SendConfirmedFile(&session(), file);
+		LOG(("Uploader: resuming upload for %1").arg(file->filepath));
+	};
+	for (auto &record : singles) {
+		if (auto file = restore(record)) {
+			send(file);
+		}
+	}
+	for (auto &group : albums) {
+		if (int(group.records.size()) != group.count
+			|| group.records.size() < 2) {
+			for (auto &record : group.records) {
+				if (auto file = restore(record)) {
+					send(file);
+				}
+			}
+			continue;
+		}
+		ranges::sort(
+			group.records,
+			ranges::less(),
+			&Data::UlResumeRecord::albumIndex);
+		auto files = std::vector<std::shared_ptr<FilePrepareResult>>();
+		files.reserve(group.records.size());
+		for (auto &record : group.records) {
+			if (auto file = restore(record)) {
+				files.push_back(std::move(file));
+			} else {
+				break;
+			}
+		}
+		if (files.size() != group.records.size()) {
+			for (const auto &file : files) {
+				send(file);
+			}
+			continue;
+		}
+		auto taskIds = std::vector<TaskId>();
+		taskIds.reserve(files.size());
+		for (const auto &file : files) {
+			file->taskId = file.get();
+			taskIds.push_back(file->taskId);
+		}
+		const auto album = _api->registerSendingAlbum(
+			PeerId(group.records.front().peerId),
+			group.groupId,
+			taskIds,
+			files.front()->to.options);
+		const auto batch = Api::MakeUploadBatch(int(files.size()));
+		for (const auto &file : files) {
+			file->album = album;
+			file->batch = batch;
+			send(file);
+		}
+	}
 	notifyListChanged();
 }
 

@@ -76,5 +76,6 @@ void FailLocalMediaUpload(
 	PhotoData *photo,
 	DocumentData *document,
 	std::optional<MsgId> localId = std::nullopt);
+void ResumeUploads(not_null<Main::Session*> session);
 
 } // namespace BotUse

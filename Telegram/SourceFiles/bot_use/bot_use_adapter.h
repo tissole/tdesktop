@@ -23,6 +23,8 @@ struct MediaSource {
 	QString name;
 	QString mime;
 	QVector<MTPDocumentAttribute> attributes;
+	int resumeParts = 0;
+	int resumePartSize = 0;
 	TextWithEntities caption;
 	FullMsgId origin;
 	std::optional<MTPInputDocument> existingDocument;
@@ -74,6 +76,7 @@ struct Operation {
 	int refreshes = 0;
 	bool submitted = false;
 	bool channel = false;
+	bool paused = false;
 	bool finishing = false;
 };
 

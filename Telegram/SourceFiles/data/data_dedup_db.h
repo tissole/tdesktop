@@ -115,7 +115,39 @@ struct UlResumeRecord {
 	int partsSent = 0;
 	int64 sentSize = 0;
 	uint64 fileId = 0;
+	uint64 thumbId = 0;
 	int64 topicRootId = 0;
+
+	// Version 2: everything needed to rebuild the prepared file and the send.
+	uint64 transferId = 0;
+	uint64 botId = 0;
+	int mediaType = 0;
+	int partSize = 0;
+	int docPartsSent = 0;
+	int64 docSentSize = 0;
+	bool spoiler = false;
+	QString captionText;
+	QByteArray captionTags;
+	QByteArray photoBlob;
+	QByteArray documentBlob;
+	QByteArray content;
+	QByteArray thumbContent;
+	QString filename;
+	QString filemime;
+	int64 filesize = 0;
+	uint64 albumGroupId = 0;
+	int albumIndex = 0;
+	int albumCount = 0;
+	bool silent = false;
+	bool noForwards = false;
+	bool invertCaption = false;
+	bool scheduled = false;
+	int scheduleDate = 0;
+	int scheduleRepeatPeriod = 0;
+	int ttlSeconds = 0;
+	int64 replyToMsgId = 0;
+	int64 replyToTopicRootId = 0;
+	int64 replyToMonoforumPeerId = 0;
 };
 
 struct EfResumeItem {
@@ -483,7 +515,9 @@ public:
 	void removeUlResume(
 		uint64 sessionId,
 		uint64 peerId,
+		uint64 transferId,
 		const QString &path);
+	void removeUlResumeById(uint64 sessionId, uint64 transferId);
 	void clearUlResume(uint64 sessionId);
 	[[nodiscard]] std::vector<UlResumeRecord> loadAllUlResume(
 		uint64 sessionId) const;

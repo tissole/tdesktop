@@ -718,6 +718,10 @@ bool Media::uploading() const {
 	return false;
 }
 
+bool Media::uploadPaused() const {
+	return false;
+}
+
 Storage::SharedMediaTypesMask Media::sharedMediaTypes() const {
 	return {};
 }
@@ -905,6 +909,10 @@ PhotoData *MediaPhoto::photo() const {
 
 bool MediaPhoto::uploading() const {
 	return _photo->uploading();
+}
+
+bool MediaPhoto::uploadPaused() const {
+	return _photo->uploadPaused();
 }
 
 Storage::SharedMediaTypesMask MediaPhoto::sharedMediaTypes() const {
@@ -1165,6 +1173,10 @@ bool MediaFile::hasQualitiesList() const {
 
 bool MediaFile::uploading() const {
 	return _document->uploading();
+}
+
+bool MediaFile::uploadPaused() const {
+	return _document->uploadPaused();
 }
 
 Storage::SharedMediaTypesMask MediaFile::sharedMediaTypes() const {

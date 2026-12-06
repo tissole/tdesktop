@@ -151,6 +151,8 @@ Error SnapshotMedia(const FilePrepareResult &from, MediaSource &to) {
 	}
 	to.name = from.filename;
 	to.mime = from.filemime;
+	to.resumeParts = from.resumePartsSent;
+	to.resumePartSize = from.resumePartSize;
 	to.caption = SnapshotText(from.caption);
 	if (from.document.type() == mtpc_document) {
 		to.attributes = from.document.c_document().vattributes().v;

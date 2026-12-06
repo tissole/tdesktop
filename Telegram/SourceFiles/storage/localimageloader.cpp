@@ -6,9 +6,11 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/localimageloader.h"
+#include "storage/file_upload_limits.h"
 
 #include "api/api_text_entities.h"
 #include "api/api_sending.h"
+#include "data/data_dedup_db.h"
 #include "data/data_document.h"
 #include "data/data_file_hash.h"
 #include "data/data_session.h"
@@ -60,12 +62,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/zlib_help.h"
 
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
 constexpr auto kThumbnailQuality = 100;
 constexpr auto kThumbnailSize = 320;
-constexpr auto kPhotoUploadPartSize = 32 * 1024;
+constexpr auto kPhotoUploadPartSize = Storage::UploadLimits::kPhotoPartSize;
 
 using Ui::ValidateThumbDimensions;
 
@@ -1618,6 +1621,204 @@ void FilePrepareResult::setThumbData(const QByteArray &thumbdata) {
 std::shared_ptr<FilePrepareResult> MakePreparedFile(
 		FilePrepareDescriptor &&descriptor) {
 	return std::make_shared<FilePrepareResult>(std::move(descriptor));
+}
+
+namespace {
+
+[[nodiscard]] QByteArray JoinUploadParts(const UploadFileParts &parts) {
+	auto result = QByteArray();
+	auto size = 0;
+	for (const auto &part : parts) {
+		size += part.size();
+	}
+	result.reserve(size);
+	for (const auto &part : parts) {
+		result.append(part);
+	}
+	return result;
+}
+
+template <typename Type>
+[[nodiscard]] QByteArray SerializeMtpBoxed(const Type &value) {
+	auto buffer = mtpBuffer();
+	value.write(buffer);
+	return QByteArray(
+		reinterpret_cast<const char*>(buffer.constData()),
+		buffer.size() * int(sizeof(mtpPrime)));
+}
+
+template <typename Type>
+[[nodiscard]] Type DeserializeMtpBoxed(const QByteArray &data) {
+	auto result = Type();
+	const auto primeSize = int(sizeof(mtpPrime));
+	if (data.isEmpty() || (data.size() % primeSize) != 0) {
+		return result;
+	}
+	auto buffer = mtpBuffer(data.size() / primeSize);
+	memcpy(buffer.data(), data.constData(), data.size());
+	const auto *from = buffer.constData();
+	const auto *end = from + buffer.size();
+	if (!result.read(from, end)) {
+		return Type();
+	}
+	return result;
+}
+
+} // namespace
+
+std::shared_ptr<FilePrepareResult> RestorePreparedFile(
+		const Data::UlResumeRecord &record,
+		TaskId taskId) {
+	auto to = FileLoadTo(
+		PeerId(record.peerId),
+		Api::SendOptions(),
+		FullReplyTo(),
+		MsgId());
+	to.options.botUse = record.botId;
+	to.options.silent = record.silent;
+	to.options.noForwards = record.noForwards;
+	to.options.invertCaption = record.invertCaption;
+	if (record.scheduled) {
+		to.options.scheduled = TimeId(record.scheduleDate);
+		to.options.scheduleRepeatPeriod = TimeId(record.scheduleRepeatPeriod);
+	}
+	to.options.ttlSeconds = crl::time(record.ttlSeconds);
+	if (record.replyToMsgId) {
+		to.replyTo.messageId = FullMsgId(
+			PeerId(record.peerId),
+			MsgId(record.replyToMsgId));
+	}
+	to.replyTo.topicRootId = MsgId(record.replyToTopicRootId);
+	to.replyTo.monoforumPeerId = PeerId(record.replyToMonoforumPeerId);
+
+	auto descriptor = FilePrepareDescriptor{
+		.taskId = taskId,
+		.id = record.fileId,
+		.type = (record.mediaType >= int(SendMediaType::Photo))
+			&& (record.mediaType <= int(SendMediaType::SecondaryFile))
+			? SendMediaType(record.mediaType)
+			: SendMediaType::File,
+		.to = to,
+		.caption = TextWithTags{
+			.text = record.captionText,
+			.tags = TextUtilities::DeserializeTags(
+				record.captionTags,
+				record.captionText.size()),
+		},
+		.spoiler = record.spoiler,
+	};
+
+	const auto photo = (descriptor.type == SendMediaType::Photo);
+	if (photo && record.photoBlob.isEmpty()) {
+		return nullptr;
+	} else if (!photo && record.documentBlob.isEmpty()) {
+		return nullptr;
+	}
+	auto file = MakePreparedFile(std::move(descriptor));
+	file->filepath = record.path;
+	file->filename = record.filename;
+	file->filemime = record.filemime;
+	file->filesize = record.filesize;
+	file->resumePartSize = record.partSize;
+	file->resumeTransferId = record.transferId;
+	if (photo) {
+		file->photo = DeserializeMtpBoxed<MTPPhoto>(record.photoBlob);
+		file->setFileData(record.content);
+		file->filesize = record.content.size();
+		file->photoThumbs.emplace('y', PreparedPhotoThumb{
+			.bytes = record.content,
+		});
+		file->resumePartsSent = record.partsSent;
+		file->resumeSentSize = record.sentSize;
+	} else {
+		file->document = DeserializeMtpBoxed<MTPDocument>(record.documentBlob);
+		file->setThumbData(record.thumbContent);
+		if (file->thumb.isNull() && !file->thumbbytes.isEmpty()) {
+			file->thumb = QImage::fromData(file->thumbbytes);
+		}
+		if (!file->thumbparts.empty()) {
+			file->thumbId = record.thumbId
+				? record.thumbId
+				: base::RandomValue<uint64>();
+			file->thumbname = (record.filemime == u"image/webp"_q)
+				? u"thumb.webp"_q
+				: u"thumb.jpg"_q;
+			file->resumeThumbValid = (record.thumbId != 0);
+		}
+		file->resumeThumbPartsSent = record.partsSent;
+		file->resumeThumbSentSize = record.sentSize;
+		file->resumePartsSent = record.docPartsSent;
+		file->resumeSentSize = record.docSentSize;
+	}
+	if (!file->filesize) {
+		file->filesize = record.content.size();
+	}
+	return file;
+}
+
+Data::UlResumeRecord MakeUlResumeRecord(
+		const FilePrepareResult &file,
+		uint64 sessionId,
+		uint64 peerId,
+		uint64 botId,
+		int partSize,
+		int partsSent,
+		int64 sentSize,
+		int docPartsSent,
+		int64 docSentSize) {
+	auto result = Data::UlResumeRecord();
+	result.sessionId = sessionId;
+	result.peerId = peerId;
+	result.botId = botId;
+	result.path = file.filepath;
+	result.transferId = file.resumeTransferId;
+	result.mediaType = int(file.type);
+	result.partSize = partSize;
+	result.partsSent = partsSent;
+	result.sentSize = sentSize;
+	result.docPartsSent = docPartsSent;
+	result.docSentSize = docSentSize;
+	result.fileId = file.id;
+	result.thumbId = file.thumbId;
+	result.topicRootId = file.to.replyTo.topicRootId.bare;
+	result.spoiler = file.spoiler;
+	result.captionText = file.caption.text;
+	result.captionTags = TextUtilities::SerializeTags(file.caption.tags);
+	result.filename = file.filename;
+	result.filemime = file.filemime;
+	result.filesize = file.filesize;
+	result.silent = file.to.options.silent;
+	result.noForwards = file.to.options.noForwards;
+	result.invertCaption = file.to.options.invertCaption;
+	result.scheduled = (file.to.options.scheduled != 0);
+	result.scheduleDate = file.to.options.scheduled;
+	result.scheduleRepeatPeriod = file.to.options.scheduleRepeatPeriod;
+	result.ttlSeconds = int(file.to.options.ttlSeconds);
+	result.replyToMsgId = file.to.replyTo.messageId.msg.bare;
+	result.replyToTopicRootId = file.to.replyTo.topicRootId.bare;
+	result.replyToMonoforumPeerId = file.to.replyTo.monoforumPeerId.value;
+	if (file.type == SendMediaType::Photo) {
+		result.photoBlob = SerializeMtpBoxed(file.photo);
+		result.content = file.content.isEmpty()
+			? JoinUploadParts(file.fileparts)
+			: file.content;
+		result.filesize = result.content.size();
+	} else {
+		result.documentBlob = SerializeMtpBoxed(file.document);
+		result.thumbContent = file.thumbbytes.isEmpty()
+			? JoinUploadParts(file.thumbparts)
+			: file.thumbbytes;
+	}
+	if (const auto album = file.album.lock()) {
+		const auto i = ranges::find(
+			album->items,
+			file.taskId,
+			&SendingAlbum::Item::taskId);
+		result.albumGroupId = album->groupId;
+		result.albumIndex = int(i - begin(album->items));
+		result.albumCount = int(album->items.size());
+	}
+	return result;
 }
 
 FileLoadTask::FileLoadTask(Args &&args)

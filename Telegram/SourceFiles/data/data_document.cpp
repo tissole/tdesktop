@@ -1366,6 +1366,10 @@ bool DocumentData::uploading() const {
 	return (uploadingData != nullptr);
 }
 
+bool DocumentData::uploadPaused() const {
+	return uploadingData && uploadingData->paused;
+}
+
 bool DocumentData::loadedInMediaCache() const {
 	return (_flags & Flag::LoadedInMediaCache);
 }

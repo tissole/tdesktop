@@ -45,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "apiwrap.h"
 #include "api/api_updates.h"
+#include "bot_use/bot_use_sending.h"
 #include "calls/calls_instance.h"
 #include "countries/countries_manager.h"
 #include "iv/iv_delegate_impl.h"
@@ -1337,6 +1338,7 @@ void Application::uploaderResumeAll() {
 	for (const auto &[index, account] : _domain->accounts()) {
 		if (const auto s = account->maybeSession()) {
 			s->uploader().resumeAllUploads();
+			BotUse::ResumeUploads(s);
 		}
 	}
 }
@@ -1654,11 +1656,17 @@ void Application::showUnfinishedOperations() {
 	if (!window) {
 		return;
 	}
+	for (const auto &[index, account] : _domain->accounts()) {
+		if (const auto session = account->maybeSession()) {
+			session->uploader().offerResumePaused();
+		}
+	}
 	const auto resumeAll = [=] {
 		_downloadManager->startAllResumeDownloads();
 		for (const auto &[index, account] : _domain->accounts()) {
 			if (const auto session = account->maybeSession()) {
 				session->uploader().resumeAllUploads();
+				BotUse::ResumeUploads(session);
 				NormalForward::ResumeAll(session);
 			}
 		}
@@ -1683,6 +1691,7 @@ void Application::showUnfinishedOperations() {
 		for (const auto &[index, account] : _domain->accounts()) {
 			if (const auto session = account->maybeSession()) {
 				session->uploader().queueResumeForLater();
+				BotUse::ResumeUploads(session);
 				NormalForward::PauseAll(session);
 				EnhancedForward::PauseAll(session);
 			}

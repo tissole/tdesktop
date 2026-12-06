@@ -3877,7 +3877,7 @@ std::vector<DownloadedId> DownloadManager::deserialize(
 		stream >> count;
 	}
 	if (stream.status() != QDataStream::Ok
-		|| count <= 0
+		|| count < 0
 		|| count > 99'999) {
 		return {};
 	}
@@ -5560,6 +5560,7 @@ rpl::producer<Ui::DownloadBarContent> MakeUploadBarContent() {
 			const auto [ulBatchTotal, ulBatchDone, ulBatchSkipped]
 				= Core::App().downloadManager().uploadBatchTotals();
 			if (jobTotal > 0
+				&& jobDone < jobTotal
 				&& (totalQueue > 0 || totalPending > 0 || ulBatchTotal > 0)) {
 				content.uploadCount = jobTotal;
 				content.uploadDone = jobDone;
@@ -5587,6 +5588,8 @@ rpl::producer<Ui::DownloadBarContent> MakeUploadBarContent() {
 			}
 			content.uploadReady = totalReady;
 			content.uploadTotal = totalSize;
+			content.uploadPaused = Core::App().uploaderAnyPaused()
+				&& !Core::App().uploaderAnyActive();
 			if (ulBatchTotal > 0) {
 				content.uploadCount = ulBatchTotal;
 				content.uploadDone = ulBatchDone;

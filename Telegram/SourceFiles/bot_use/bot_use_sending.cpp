@@ -2,6 +2,7 @@
 
 #include "apiwrap.h"
 #include "api/api_media.h"
+#include "api/api_sending.h"
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "bot_use/bot_use_adapter.h"
@@ -38,6 +39,8 @@
 #include "ui/text/text_utilities.h"
 #include "window/window_session_controller.h"
 #include "rpl/rpl.h"
+
+#include <QtCore/QFileInfo>
 
 namespace BotUse {
 namespace {
@@ -206,10 +209,96 @@ void CountUploadBatch(
 	}
 }
 
+constexpr auto kResumePartSize = 512 * 1024;
+
+struct PendingResumeItem {
+	FullMsgId local;
+	std::shared_ptr<FilePrepareResult> file;
+	int64 uploaded = 0;
+};
+
+struct PendingResumeList {
+	std::vector<PendingResumeItem> items;
+	crl::time lastSaved = 0;
+	crl::time lastForced = 0;
+	int64 savedTotal = -1;
+};
+
+std::set<uint64> &ActiveResumeTransfers() {
+	static auto result = std::set<uint64>();
+	return result;
+}
+
+void SaveBotResume(
+		not_null<Main::Session*> session,
+		const std::shared_ptr<PendingResumeList> &list,
+		bool force) {
+	auto total = int64(0);
+	for (const auto &item : list->items) {
+		total += item.uploaded;
+	}
+	const auto now = crl::now();
+	if (force) {
+		if (list->lastForced == now) {
+			return;
+		}
+		list->lastForced = now;
+	} else if (list->lastSaved
+		&& (now - list->lastSaved) < Storage::UploadLimits::kResumeSaveInterval
+		&& (total - list->savedTotal)
+			< Storage::UploadLimits::kResumeSaveProgress) {
+		return;
+	}
+	list->lastSaved = now;
+	list->savedTotal = total;
+	auto &db = Core::App().downloadManager().dedupDb();
+	for (const auto &item : list->items) {
+		const auto &file = item.file;
+		if (!file || file->filepath.isEmpty() || !file->resumeTransferId) {
+			continue;
+		}
+		const auto document = (file->type != SendMediaType::Photo);
+		const auto parts = int(item.uploaded / kResumePartSize);
+		db.insertUlResume(MakeUlResumeRecord(
+			*file,
+			session->uniqueId(),
+			file->to.peer.value,
+			file->to.options.botUse,
+			kResumePartSize,
+			document ? 0 : parts,
+			document ? 0 : item.uploaded,
+			document ? parts : 0,
+			document ? item.uploaded : 0));
+	}
+}
+
+void RemoveBotResume(
+		not_null<Main::Session*> session,
+		const std::vector<std::shared_ptr<FilePrepareResult>> &files) {
+	auto &db = Core::App().downloadManager().dedupDb();
+	for (const auto &file : files) {
+		if (file && file->resumeTransferId) {
+			db.removeUlResumeById(
+				session->uniqueId(),
+				file->resumeTransferId);
+		}
+	}
+}
+
 void RegisterUploadRows(
 		not_null<Main::Session*> session,
 		const std::vector<FullMsgId> &locals,
-		const std::vector<std::shared_ptr<FilePrepareResult>> &files) {
+		const std::vector<std::shared_ptr<FilePrepareResult>> &files,
+		std::shared_ptr<PendingResumeList> resume = nullptr) {
+	if (resume) {
+		for (auto &item : resume->items) {
+			if (!item.file->resumeTransferId) {
+				item.file->resumeTransferId = base::RandomValue<uint64>()
+					& 0x7FFFFFFFFFFFFFFFULL;
+			}
+			ActiveResumeTransfers().insert(item.file->resumeTransferId);
+		}
+	}
 	for (auto i = size_t(); i != locals.size() && i != files.size(); ++i) {
 		const auto &file = files[i];
 		const auto name = !file->filename.isEmpty()
@@ -223,8 +312,25 @@ void RegisterUploadRows(
 			.name = name,
 			.path = file->filepath,
 			.total = file->filesize ? file->filesize : file->partssize,
-			.batchId = file->batch ? file->batch->id : 0,
+			.offset = (resume && i < resume->items.size())
+				? resume->items[i].uploaded
+				: 0,
+			.batchId = (file->batch && file->batch->total > 1)
+				? file->batch->id
+				: uint64(0),
 		});
+		if (resume) {
+			session->uploader().setExternalUploadSaveResume(
+				locals[i],
+				[weak = base::make_weak(session), resume] {
+					if (const auto strong = weak.get()) {
+						SaveBotResume(strong, resume, true);
+					}
+				});
+		}
+	}
+	if (resume) {
+		SaveBotResume(session, resume, true);
 	}
 }
 
@@ -308,6 +414,16 @@ void ClearLocalUploadingMedia(
 	}
 }
 
+void ClearUploadingMediaById(
+		not_null<Main::Session*> session,
+		const UploadProgress &progress) {
+	if (progress.photo) {
+		session->data().photo(PhotoId(progress.id))->uploadingData = nullptr;
+	} else {
+		session->data().document(DocumentId(progress.id))->uploadingData = nullptr;
+	}
+}
+
 void Complete(
 		base::weak_ptr<Main::Session> weak,
 		PeerId peer,
@@ -318,9 +434,6 @@ void Complete(
 	const auto session = weak.get();
 	const auto completed = (result.state == OperationState::Completed)
 		&& (result.messages.size() == locals.size());
-	if (session) {
-		RemoveUploadRows(session, locals);
-	}
 	FinalizeDedupUploads(uploads, completed);
 	if (!completed) {
 		for (auto i = size_t(); i != locals.size(); ++i) {
@@ -329,6 +442,7 @@ void Complete(
 		if (!session) {
 			return;
 		}
+		RemoveUploadRows(session, locals);
 		auto &owner = session->data();
 		for (const auto &id : locals) {
 			ClearLocalUploadingMedia(session, id);
@@ -357,6 +471,7 @@ void Complete(
 		if (real.peer != peer || !IsServerMsgId(real.msg)) {
 			CountUploadBatch(batches, i, false);
 			session->botUseChats().finishSend(locals[i]);
+			session->uploader().removeExternalUpload(locals[i]);
 			continue;
 		}
 		const auto found = ranges::find_if(result.data, [&](const MTPMessage &message) {
@@ -367,6 +482,7 @@ void Complete(
 		if (found == end(result.data)) {
 			CountUploadBatch(batches, i, false);
 			session->botUseChats().finishSend(locals[i]);
+			session->uploader().removeExternalUpload(locals[i]);
 			continue;
 		}
 		if (const auto upload = ranges::find(uploads, i, &DedupUpload::index);
@@ -374,6 +490,7 @@ void Complete(
 			RekeyDedupUpload(*upload, ServerMediaId(found->c_message()));
 		}
 		if (const auto local = owner.message(locals[i])) {
+			ClearLocalUploadingMedia(session, locals[i]);
 			if (const auto media = local->media()) {
 				if (const auto server = found->c_message().vmedia()) {
 					server->match([&](const MTPDmessageMediaPhoto &data) {
@@ -400,10 +517,12 @@ void Complete(
 			CountUploadBatch(batches, i, true);
 			session->botUseChats().finishSend(locals[i], real);
 			owner.addNewMessage(*found, MessageFlags(), NewMessageType::Unread);
+			session->uploader().finishExternalUpload(locals[i], real);
 			continue;
 		}
 		CountUploadBatch(batches, i, true);
 		session->botUseChats().finishSend(locals[i], real);
+		session->uploader().finishExternalUpload(locals[i], real);
 	}
 	owner.sendHistoryChangeNotifications();
 }
@@ -462,13 +581,15 @@ struct LocalUploadTarget {
 
 [[nodiscard]] UploadCallback LocalUploadProgress(
 		not_null<Main::Session*> session,
-		std::vector<LocalUploadTarget> targets) {
+		std::vector<LocalUploadTarget> targets,
+		std::shared_ptr<PendingResumeList> resume = nullptr) {
 	const auto shown = std::make_shared<std::vector<int64>>(
 		targets.size(),
 		-1);
 	return [weak = base::make_weak(session),
 			targets = std::move(targets),
-			shown](const UploadProgress &progress) {
+			shown,
+			resume = std::move(resume)](const UploadProgress &progress) {
 		const auto session = weak.get();
 		if (!session) {
 			return;
@@ -490,12 +611,23 @@ struct LocalUploadTarget {
 			(*shown)[index] = unit;
 		}
 		ApplyLocalMediaUploadProgress(session, progress);
+		if (finalPart) {
+			ClearUploadingMediaById(session, progress);
+		}
 		if (i != end(targets)) {
 			session->uploader().updateExternalUpload(
 				i->message,
 				progress.offset);
 			if (const auto item = session->data().message(i->message)) {
 				session->data().requestItemRepaint(item);
+			}
+			if (resume) {
+				for (auto &item : resume->items) {
+					if (item.local == i->message) {
+						item.uploaded = progress.offset;
+					}
+				}
+				SaveBotResume(session, resume, false);
 			}
 		}
 	};
@@ -653,8 +785,16 @@ void PrepareLocalMediaPreview(
 		const auto photo = file->photoThumbs.empty()
 			? session->data().processPhoto(file->photo)
 			: session->data().processPhoto(file->photo, file->photoThumbs);
-		photo->uploadingData = std::make_unique<Data::UploadState>(
-			file->partssize > 0 ? file->partssize : file->content.size());
+		const auto size = (file->partssize > 0)
+			? int64(file->partssize)
+			: int64(file->content.size());
+		if (size > 0 && file->resumeSentSize >= size) {
+			photo->uploadingData = nullptr;
+		} else {
+			auto state = std::make_unique<Data::UploadState>(size);
+			state->offset = std::min(file->resumeSentSize, size);
+			photo->uploadingData = std::move(state);
+		}
 		auto media = photo->createMediaView();
 		const auto best = [&]() -> const PreparedPhotoThumb* {
 			for (const auto level : { 'y', 'w', 'x', 'm', 'c', 'b', 'a' }) {
@@ -682,19 +822,30 @@ void PrepareLocalMediaPreview(
 		session->data().keepAlive(std::move(media));
 		return;
 	}
-	const auto thumbnail = file->thumb.isNull()
+	const auto thumb = (file->thumb.isNull() && !file->thumbbytes.isEmpty())
+		? QImage::fromData(file->thumbbytes)
+		: file->thumb;
+	const auto thumbnail = thumb.isNull()
 		? ImageWithLocation()
 		: Images::FromImageInMemory(
-			file->thumb,
+			thumb,
 			"JPG",
 			file->thumbbytes);
 	const auto document = session->data().processDocument(
 		file->document, thumbnail);
-	document->uploadingData = std::make_unique<Data::UploadState>(
-		file->filesize > 0 ? file->filesize : file->content.size());
+	const auto size = (file->filesize > 0)
+		? file->filesize
+		: int64(file->content.size());
+	if (size > 0 && file->resumeSentSize >= size) {
+		document->uploadingData = nullptr;
+	} else {
+		auto state = std::make_unique<Data::UploadState>(size);
+		state->offset = std::min(file->resumeSentSize, size);
+		document->uploadingData = std::move(state);
+	}
 	auto media = document->createMediaView();
-	if (!file->thumb.isNull()) {
-		media->setThumbnail(file->thumb);
+	if (!thumb.isNull()) {
+		media->setThumbnail(thumb);
 	}
 	if (!file->goodThumbnail.isNull()) {
 		media->setGoodThumbnail(file->goodThumbnail);
@@ -716,18 +867,16 @@ void ApplyLocalMediaUploadProgress(
 	const auto offset = std::clamp(progress.offset, int64(0), size);
 	if (progress.photo) {
 		const auto photo = session->data().photo(PhotoId(progress.id));
-		if (!photo->uploadingData) {
-			photo->uploadingData = std::make_unique<Data::UploadState>(size);
+		if (photo->uploadingData) {
+			photo->uploadingData->size = size;
+			photo->uploadingData->offset = offset;
 		}
-		photo->uploadingData->size = size;
-		photo->uploadingData->offset = offset;
 	} else {
 		const auto document = session->data().document(DocumentId(progress.id));
-		if (!document->uploadingData) {
-			document->uploadingData = std::make_unique<Data::UploadState>(size);
+		if (document->uploadingData) {
+			document->uploadingData->size = size;
+			document->uploadingData->offset = offset;
 		}
-		document->uploadingData->size = size;
-		document->uploadingData->offset = offset;
 	}
 }
 
@@ -1108,13 +1257,22 @@ bool SendPrepared(
 	} else {
 		files.push_back(file);
 	}
-	auto uploads = FilterDedupUploads(history->peer->id, files);
+	auto uploads = std::vector<DedupUpload>();
+	const auto resumed = ranges::any_of(files, [](const auto &prepared) {
+		return prepared->resumeTransferId != 0;
+	});
+	if (!resumed) {
+		uploads = FilterDedupUploads(history->peer->id, files);
+	}
 	if (files.empty()) {
 		session->api().sendAction(action);
 		return true;
 	}
 	auto batches = std::vector<std::shared_ptr<UploadBatch>>();
 	for (const auto &prepared : files) {
+		if (const auto batch = prepared->batch; batch && !batch->sessionId) {
+			batch->sessionId = session->uniqueId();
+		}
 		batches.push_back(prepared->batch);
 	}
 	for (const auto &prepared : files) {
@@ -1132,15 +1290,30 @@ bool SendPrepared(
 	const auto info = FindBot(history, bot);
 	auto locals = std::vector<FullMsgId>();
 	auto targets = std::vector<LocalUploadTarget>();
+	auto resume = std::make_shared<PendingResumeList>();
 	for (const auto &prepared : files) {
 		const auto id = FullMsgId(history->peer->id,
 			localId ? std::exchange(localId, std::nullopt).value()
 				: session->data().nextLocalMessageId());
 		locals.push_back(id);
+		if (album) {
+			const auto item = ranges::find(
+				album->items,
+				prepared->taskId,
+				&SendingAlbum::Item::taskId);
+			if (item != end(album->items)) {
+				item->msgId = id;
+			}
+		}
 		targets.push_back({
 			.id = prepared->id,
 			.photo = prepared->type == SendMediaType::Photo,
 			.message = id,
+		});
+		resume->items.push_back({
+			.local = id,
+			.file = prepared,
+			.uploaded = prepared->resumeSentSize,
 		});
 		auto caption = SnapshotText(prepared->caption);
 		TextUtilities::Trim(caption);
@@ -1152,8 +1325,32 @@ bool SendPrepared(
 		session->botUseChats().beginSend(id, info.userId);
 	}
 	session->api().sendAction(action);
-	RegisterUploadRows(session, locals, files);
-	const auto completion = CompletionFor(history, locals, uploads, batches, {});
+	RegisterUploadRows(session, locals, files, resume);
+	const auto forget = [weak = base::make_weak(session), resume](bool remove) {
+		auto files = std::vector<std::shared_ptr<FilePrepareResult>>();
+		files.reserve(resume->items.size());
+		for (const auto &item : resume->items) {
+			if (item.file && item.file->resumeTransferId) {
+				ActiveResumeTransfers().erase(item.file->resumeTransferId);
+			}
+			files.push_back(item.file);
+		}
+		if (remove) {
+			if (const auto strong = weak.get()) {
+				RemoveBotResume(strong, files);
+				strong->uploader().resetPauseIfIdle();
+			}
+		}
+	};
+	const auto done = [forget](const Result &result) {
+		forget(result.state != OperationState::Failed && !Core::Quitting());
+	};
+	const auto completion = CompletionFor(
+		history,
+		locals,
+		uploads,
+		batches,
+		done);
 	auto operation = OperationId();
 	if (files.size() > 1) {
 		operation = session->domain().botUse().sendAlbum(
@@ -1161,7 +1358,7 @@ bool SendPrepared(
 			action,
 			files,
 			completion,
-			LocalUploadProgress(session, std::move(targets)));
+			LocalUploadProgress(session, std::move(targets), resume));
 	} else {
 		auto message = Api::MessageToSend(action);
 		message.textWithTags = files.front()->caption;
@@ -1170,10 +1367,12 @@ bool SendPrepared(
 			message,
 			files.front(),
 			completion,
-			LocalUploadProgress(session, std::move(targets)));
+			LocalUploadProgress(session, std::move(targets), resume));
 	}
 	if (!operation) {
 		RemoveUploadRows(session, locals);
+		forget(false);
+		RemoveBotResume(session, files);
 		FinalizeDedupUploads(uploads, false);
 		for (auto i = size_t(); i != batches.size(); ++i) {
 			CountUploadBatch(batches, i, false);
@@ -1185,8 +1384,15 @@ bool SendPrepared(
 			strong->domain().botUse().cancel(operation);
 		}
 	};
+	const auto setPaused = [weak = base::make_weak(session), operation](
+			bool paused) {
+		if (const auto strong = weak.get()) {
+			strong->domain().botUse().setPaused(operation, paused);
+		}
+	};
 	for (const auto &id : locals) {
 		session->uploader().setExternalUploadCancel(id, cancel);
+		session->uploader().setExternalUploadPause(id, setPaused);
 	}
 	NotifySent(history);
 	return true;
@@ -1327,19 +1533,42 @@ bool SendExisting(
 		LocalMedia(*prepared));
 	history->session().botUseChats().beginSend(fullId, info.userId);
 	history->session().api().sendAction(message.action);
-	RegisterUploadRows(&history->session(), { fullId }, { prepared });
+	auto resume = std::make_shared<PendingResumeList>();
+	resume->items.push_back({
+		.local = fullId,
+		.file = prepared,
+		.uploaded = prepared->resumeSentSize,
+	});
+	RegisterUploadRows(&history->session(), { fullId }, { prepared }, resume);
+	const auto forget = [weak = base::make_weak(&history->session()), prepared, resume](
+			bool remove) {
+		if (prepared->resumeTransferId) {
+			ActiveResumeTransfers().erase(prepared->resumeTransferId);
+		}
+		if (remove) {
+			if (const auto strong = weak.get()) {
+				RemoveBotResume(strong, { prepared });
+				strong->uploader().resetPauseIfIdle();
+			}
+		}
+	};
+	const auto done = [forget](const Result &result) {
+		forget(result.state != OperationState::Failed && !Core::Quitting());
+	};
 	const auto operation = history->session().domain().botUse().sendMedia(
 		bot,
 		message,
 		prepared,
-		CompletionFor(history, { fullId }),
+		CompletionFor(history, { fullId }, {}, {}, done),
 		LocalUploadProgress(&history->session(), { LocalUploadTarget{
 			.id = prepared->id,
 			.photo = prepared->type == SendMediaType::Photo,
 			.message = fullId,
-		} }));
+		} }, resume));
 	if (!operation) {
 		RemoveUploadRows(&history->session(), { fullId });
+		forget(false);
+		RemoveBotResume(&history->session(), { prepared });
 		return false;
 	}
 	history->session().uploader().setExternalUploadCancel(
@@ -1347,6 +1576,13 @@ bool SendExisting(
 		[weak = base::make_weak(&history->session()), operation] {
 			if (const auto strong = weak.get()) {
 				strong->domain().botUse().cancel(operation);
+			}
+		});
+	history->session().uploader().setExternalUploadPause(
+		fullId,
+		[weak = base::make_weak(&history->session()), operation](bool paused) {
+			if (const auto strong = weak.get()) {
+				strong->domain().botUse().setPaused(operation, paused);
 			}
 		});
 	NotifySent(history);
@@ -1406,6 +1642,136 @@ bool SendRich(
 	}
 	NotifySent(history);
 	return true;
+}
+
+void ResumeUploads(not_null<Main::Session*> session) {
+	struct AlbumGroup {
+		uint64 groupId = 0;
+		int count = 0;
+		std::vector<Data::UlResumeRecord> records;
+	};
+	const auto sessionId = session->uniqueId();
+	auto &db = Core::App().downloadManager().dedupDb();
+	auto &active = ActiveResumeTransfers();
+	const auto knownBot = [&](BotId bot) {
+		return ranges::any_of(session->domain().botUse().bots(), [&](const BotInfo &info) {
+			return info.id == bot;
+		});
+	};
+	auto singles = std::vector<Data::UlResumeRecord>();
+	auto albums = std::vector<AlbumGroup>();
+	const auto albumGroup = [&](uint64 groupId) -> AlbumGroup& {
+		for (auto &group : albums) {
+			if (group.groupId == groupId) {
+				return group;
+			}
+		}
+		albums.push_back({ .groupId = groupId });
+		return albums.back();
+	};
+	auto records = db.loadAllUlResume(sessionId);
+	for (auto &record : records) {
+		if (!record.botId) {
+			continue;
+		}
+		const auto missing = !QFileInfo::exists(record.path);
+		const auto gone = missing || !knownBot(record.botId);
+		if (gone || active.contains(record.transferId)) {
+			if (gone) {
+				db.removeUlResumeById(sessionId, record.transferId);
+			}
+			continue;
+		}
+		if (!record.albumGroupId) {
+			singles.push_back(std::move(record));
+		} else {
+			auto &group = albumGroup(record.albumGroupId);
+			group.count = record.albumCount;
+			group.records.push_back(std::move(record));
+		}
+	}
+	const auto restore = [&](const Data::UlResumeRecord &record) {
+		auto file = RestorePreparedFile(record, kEmptyTaskId);
+		if (!file) {
+			db.removeUlResumeById(sessionId, record.transferId);
+			return std::shared_ptr<FilePrepareResult>();
+		}
+		if (!file->resumeTransferId) {
+			file->resumeTransferId = base::RandomValue<uint64>()
+				& 0x7FFFFFFFFFFFFFFFULL;
+		}
+		return file;
+	};
+	const auto send = [&](const Data::UlResumeRecord &record) {
+		if (const auto file = restore(record)) {
+			if (!SendPrepared(record.botId, session, file)) {
+				RemoveBotResume(session, { file });
+			}
+		}
+	};
+	for (const auto &record : singles) {
+		send(record);
+	}
+	for (auto &group : albums) {
+		if (int(group.records.size()) != group.count
+			|| group.records.size() < 2) {
+			for (const auto &record : group.records) {
+				send(record);
+			}
+			continue;
+		}
+		std::sort(
+			begin(group.records),
+			end(group.records),
+			[](const auto &a, const auto &b) {
+				return a.albumIndex < b.albumIndex;
+			});
+		auto files = std::vector<std::shared_ptr<FilePrepareResult>>();
+		files.reserve(group.records.size());
+		for (const auto &record : group.records) {
+			if (auto file = restore(record)) {
+				files.push_back(std::move(file));
+			} else {
+				break;
+			}
+		}
+		if (files.size() != group.records.size()) {
+			for (const auto &file : files) {
+				if (!SendPrepared(
+						group.records.front().botId,
+						session,
+						file)) {
+					RemoveBotResume(session, { file });
+				}
+			}
+			continue;
+		}
+		auto taskIds = std::vector<TaskId>();
+		taskIds.reserve(files.size());
+		for (const auto &file : files) {
+			file->taskId = file.get();
+			taskIds.push_back(file->taskId);
+		}
+		const auto album = session->api().registerSendingAlbum(
+			PeerId(group.records.front().peerId),
+			group.groupId,
+			taskIds,
+			files.front()->to.options);
+		const auto batch = Api::MakeUploadBatch(int(files.size()));
+		for (const auto &file : files) {
+			file->album = album;
+			file->batch = batch;
+		}
+		for (const auto &file : files) {
+			if (!SendPrepared(group.records.front().botId, session, file)) {
+				RemoveBotResume(session, files);
+				album->items.clear();
+				album->expectedCount = 0;
+				session->api().dropSendingAlbum(album->groupId);
+				break;
+			}
+		}
+	}
 }
 
 } // namespace BotUse

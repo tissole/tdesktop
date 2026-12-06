@@ -27,6 +27,10 @@ namespace Main {
 class Session;
 } // namespace Main
 
+namespace Data {
+struct UlResumeRecord;
+} // namespace Data
+
 namespace Storage {
 struct ArchiveEntries;
 } // namespace Storage
@@ -289,6 +293,17 @@ struct FilePrepareResult {
 	std::vector<MTPInputDocument> attachedStickers;
 	std::shared_ptr<FilePrepareResult> videoCover;
 	std::optional<MTPInputPhoto> coverInput;
+
+	// Restored from a resume record; consumed once by the uploader.
+	int resumePartsSent = 0;
+	int resumePartSize = 0;
+	int64 resumeSentSize = 0;
+	int resumeThumbPartsSent = 0;
+	int64 resumeThumbSentSize = 0;
+	bool resumeThumbValid = false;
+	uint64 resumeTransferId = 0;
+	std::shared_ptr<void> resumeToken;
+
 	void setFileData(const QByteArray &filedata);
 	void setThumbData(const QByteArray &thumbdata);
 
@@ -296,6 +311,23 @@ struct FilePrepareResult {
 
 [[nodiscard]] std::shared_ptr<FilePrepareResult> MakePreparedFile(
 	FilePrepareDescriptor &&descriptor);
+
+// Rebuilds a prepared file from a resume record; the caller supplies the
+// task id and, for albums, the album itself.
+[[nodiscard]] std::shared_ptr<FilePrepareResult> RestorePreparedFile(
+	const Data::UlResumeRecord &record,
+	TaskId taskId);
+
+[[nodiscard]] Data::UlResumeRecord MakeUlResumeRecord(
+	const FilePrepareResult &file,
+	uint64 sessionId,
+	uint64 peerId,
+	uint64 botId,
+	int partSize,
+	int partsSent,
+	int64 sentSize,
+	int docPartsSent,
+	int64 docSentSize);
 
 [[nodiscard]] bool IsDedupUploadType(SendMediaType type);
 [[nodiscard]] QByteArray DedupUploadHash(const FilePrepareResult &file);

@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "data/data_download_manager.h"
 #include "data/data_document.h"
+#include "data/data_groups.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
 #include "overview/overview_layout.h"
@@ -1129,6 +1130,19 @@ void Provider::refreshViewer() {
 			if (!copy.empty()) {
 				refreshPostponed(false);
 			}
+			const auto &awaiting
+				= session->uploader().awaitingFinishedUploads();
+			for (const auto &[itemId, info] : awaiting) {
+				const auto item = session->data().message(itemId);
+				if (item) {
+					addFinishedUpload(session, itemId, {
+						.session = session,
+						.started = info.started,
+						.path = info.filename,
+						.batchId = info.batchId,
+					});
+				}
+			}
 			touchUlHeaders();
 		};
 		rpl::single(rpl::empty) | rpl::then(
@@ -2149,7 +2163,20 @@ void Provider::performRefresh() {
 		// always chronological (oldest on top, newest at the bottom).
 		ranges::stable_sort(_elements, ranges::less(), &Element::order);
 	} else if (_filter != Filter::Forwards) {
-		ranges::stable_sort(_elements, ranges::less(), &Element::started);
+		const auto albumKey = [](const Element &element) {
+			auto date = element.started;
+			auto index = 0;
+			if (const auto group = element.item->history()->owner().groups().find(
+					element.item)) {
+				date = int64(group->items.front()->date()) * 1000;
+				index = int(ranges::find(group->items, element.item)
+					- begin(group->items));
+			}
+			return std::make_tuple(date, index, element.started);
+		};
+		ranges::stable_sort(_elements, [&](const Element &a, const Element &b) {
+			return albumKey(a) < albumKey(b);
+		});
 		_postponedRefreshSort = false;
 	}
 	syncDlRuns();
@@ -3985,7 +4012,7 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 			},
 			.boldName = true,
 			.hideDate = true,
-			.noThumb = true,
+			.noThumb = !isUploadItem(element.item),
 			.statusSuffix = docIdSuffix,
 		};
 		const auto item = element.item;
