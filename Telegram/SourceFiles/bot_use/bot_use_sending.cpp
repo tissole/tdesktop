@@ -328,11 +328,15 @@ void RegisterUploadRows(
 		if (file->batch && file->batch->displayName.isEmpty()) {
 			file->batch->displayName = name;
 		}
+		const auto photo = (file->type == SendMediaType::Photo);
 		session->uploader().setExternalUpload({
 			.itemId = locals[i],
 			.name = name,
 			.path = file->filepath,
-			.total = file->filesize ? file->filesize : file->partssize,
+			// a photo is uploaded as its re-encoded JPEG, not as the source file
+			.total = (photo && file->partssize > 0)
+				? int64(file->partssize)
+				: (file->filesize ? file->filesize : file->partssize),
 			.offset = (resume && i < resume->items.size())
 				? resume->items[i].uploaded
 				: 0,

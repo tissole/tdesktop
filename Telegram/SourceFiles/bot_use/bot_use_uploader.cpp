@@ -87,6 +87,10 @@ void Uploader::uploadFile(
 	state->location = std::move(location);
 	state->bytes = std::move(bytes);
 	state->name = name.isEmpty() ? u"file"_q : name;
+	if (photo && !state->name.endsWith(u".jpg"_q, Qt::CaseInsensitive)) {
+		// the server rejects photo uploads whose file name is not a .jpg
+		state->name += u".jpg"_q;
+	}
 	state->mediaId = mediaId;
 	state->photo = photo;
 	state->done = std::move(done);
