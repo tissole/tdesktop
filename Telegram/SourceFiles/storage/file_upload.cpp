@@ -459,7 +459,6 @@ bool Uploader::checkUploadDuplicate(
 	const auto batch = file->batch;
 	const auto batchId = (batch && batch->total > 1) ? batch->id : 0;
 	const auto dedupOff = !GetEnhancedBool("prevent_upload_duplicates");
-	const auto allPeers = !dedupOff;
 	const auto isPhoto = (file->type == SendMediaType::Photo);
 	const auto hash = DedupUploadHash(*file);
 	if (hash.isEmpty()) {
@@ -468,7 +467,7 @@ bool Uploader::checkUploadDuplicate(
 	auto &dedupDb = Core::App().downloadManager().dedupDb();
 	const auto sessionId = session().uniqueId();
 	if (dedupDb.isOpen()
-		&& dedupDb.chatTableContainsHash(itemId.peer, hash, allPeers)) {
+		&& dedupDb.chatTableContainsHash(itemId.peer, hash, !dedupOff)) {
 		return true;
 	}
 	if (dedupOff) {

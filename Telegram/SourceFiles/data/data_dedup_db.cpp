@@ -1974,9 +1974,6 @@ public:
 		PeerId peerId,
 		int category) const;
 	[[nodiscard]] MsgId chatScanMaxMsgId(PeerId peerId) const;
-	[[nodiscard]] bool chatScanContainsHash(
-		PeerId peerId,
-		const QByteArray &hash) const;
 	[[nodiscard]] MsgId chatScanUniqueHash(
 		PeerId peerId,
 		const QByteArray &hash) const;
@@ -2433,8 +2430,7 @@ bool DedupDb::Impl::chatScanContainsDocIdInDb(
 		return false;
 	}
 	auto sql = u"SELECT EXISTS(SELECT 1 FROM chat_scan_items "
-		"WHERE media_id = :media_id AND is_photo = :is_photo "
-		"AND is_dup = 0 AND hash_id != 0"_q;
+		"WHERE media_id = :media_id AND is_photo = :is_photo"_q;
 	if (!allPeers) {
 		sql += u" AND peer_id = :peer_id"_q;
 	}
@@ -2462,7 +2458,7 @@ bool DedupDb::Impl::chatScanContainsHashInDb(
 	}
 	auto sql = u"SELECT EXISTS(SELECT 1 FROM chat_scan_items i "
 		"JOIN hashes h ON h.hash_id = i.hash_id "
-		"WHERE h.hash = :hash AND i.is_dup = 0"_q;
+		"WHERE h.hash = :hash"_q;
 	if (!allPeers) {
 		sql += u" AND i.peer_id = :peer_id"_q;
 	}
@@ -3073,40 +3069,38 @@ bool DedupDb::Impl::recordUploadDestination(
 		// destination is a duplicate even when it is tracked.
 		isDup = true;
 	}
-	if (tracked || !isDup) {
-		QSqlQuery q(_db);
-		q.prepare(u"INSERT INTO chat_scan_items "
-			"(peer_id, msg_id, category, size, media_id, is_photo, "
-			"hash_id, is_dup, tracked, state) "
-			"VALUES (:peer_id, :msg_id, 0, 0, :media_id, :is_photo, "
-			":hash_id, :is_dup, :tracked, 4) "
-			"ON CONFLICT(peer_id, msg_id) DO UPDATE SET "
-			"hash_id = excluded.hash_id, "
-			"media_id = excluded.media_id, "
-			"is_photo = excluded.is_photo, "
-			"is_dup = excluded.is_dup, "
-			"filename = CASE WHEN excluded.is_dup = 0 "
-			"THEN NULL ELSE chat_scan_items.filename END, "
-			"tracked = MAX(chat_scan_items.tracked, excluded.tracked)"_q);
-		q.bindValue(u":peer_id"_q, QVariant::fromValue(
-			static_cast<qulonglong>(peerId.value)));
-		q.bindValue(u":msg_id"_q, QVariant::fromValue(
-			static_cast<qlonglong>(msgId.bare)));
-		q.bindValue(u":media_id"_q, QVariant::fromValue(
-			static_cast<qulonglong>(mediaId)));
-		q.bindValue(u":is_photo"_q, isPhoto ? 1 : 0);
-		q.bindValue(u":hash_id"_q, QVariant::fromValue(
-			static_cast<qulonglong>(hashId)));
-		q.bindValue(u":is_dup"_q, isDup ? 1 : 0);
-		q.bindValue(u":tracked"_q, tracked ? 1 : 0);
-		if (!q.exec()) {
-			LOG(("DedupDb: UploadDestination row failed: %1").arg(
-				q.lastError().text()));
-		} else {
-			refreshChatScanRefs(
-				{ hashId },
-				{ { mediaId, isPhoto } });
-		}
+	QSqlQuery q(_db);
+	q.prepare(u"INSERT INTO chat_scan_items "
+		"(peer_id, msg_id, category, size, media_id, is_photo, "
+		"hash_id, is_dup, tracked, state) "
+		"VALUES (:peer_id, :msg_id, 0, 0, :media_id, :is_photo, "
+		":hash_id, :is_dup, :tracked, 4) "
+		"ON CONFLICT(peer_id, msg_id) DO UPDATE SET "
+		"hash_id = excluded.hash_id, "
+		"media_id = excluded.media_id, "
+		"is_photo = excluded.is_photo, "
+		"is_dup = excluded.is_dup, "
+		"filename = CASE WHEN excluded.is_dup = 0 "
+		"THEN NULL ELSE chat_scan_items.filename END, "
+		"tracked = MAX(chat_scan_items.tracked, excluded.tracked)"_q);
+	q.bindValue(u":peer_id"_q, QVariant::fromValue(
+		static_cast<qulonglong>(peerId.value)));
+	q.bindValue(u":msg_id"_q, QVariant::fromValue(
+		static_cast<qlonglong>(msgId.bare)));
+	q.bindValue(u":media_id"_q, QVariant::fromValue(
+		static_cast<qulonglong>(mediaId)));
+	q.bindValue(u":is_photo"_q, isPhoto ? 1 : 0);
+	q.bindValue(u":hash_id"_q, QVariant::fromValue(
+		static_cast<qulonglong>(hashId)));
+	q.bindValue(u":is_dup"_q, isDup ? 1 : 0);
+	q.bindValue(u":tracked"_q, tracked ? 1 : 0);
+	if (!q.exec()) {
+		LOG(("DedupDb: UploadDestination row failed: %1").arg(
+			q.lastError().text()));
+	} else {
+		refreshChatScanRefs(
+			{ hashId },
+			{ { mediaId, isPhoto } });
 	}
 	commitTransaction();
 	return isDup;
@@ -5826,28 +5820,6 @@ MsgId DedupDb::Impl::chatScanMaxMsgId(PeerId peerId) const {
 	return q.next() ? MsgId(q.value(0).toLongLong()) : MsgId(0);
 }
 
-bool DedupDb::Impl::chatScanContainsHash(
-		PeerId peerId,
-		const QByteArray &hash) const {
-	if (!_open || hash.isEmpty()) {
-		return false;
-	}
-	QSqlQuery q(_db);
-	q.prepare(u"SELECT 1 FROM chat_scan_items "
-		"WHERE peer_id = :peer_id "
-		"AND hash_id = (SELECT hash_id FROM hashes WHERE hash = :hash) "
-		"AND is_dup = 0 AND tracked = 1 LIMIT 1"_q);
-	q.bindValue(u":peer_id"_q, QVariant::fromValue(
-		static_cast<qulonglong>(peerId.value)));
-	q.bindValue(u":hash"_q, hash);
-	if (!q.exec()) {
-		LOG(("DedupDb: ChatScanContainsHash failed: %1").arg(
-			q.lastError().text()));
-		return false;
-	}
-	return q.next();
-}
-
 MsgId DedupDb::Impl::chatScanUniqueHash(
 		PeerId peerId,
 		const QByteArray &hash) const {
@@ -8241,12 +8213,6 @@ bool DedupDb::chatScanCategoryHasItems(
 
 MsgId DedupDb::chatScanMaxMsgId(PeerId peerId) const {
 	return _impl->chatScanMaxMsgId(peerId);
-}
-
-bool DedupDb::chatScanContainsHash(
-		PeerId peerId,
-		const QByteArray &hash) const {
-	return _impl->chatScanContainsHash(peerId, hash);
 }
 
 MsgId DedupDb::chatScanUniqueHash(

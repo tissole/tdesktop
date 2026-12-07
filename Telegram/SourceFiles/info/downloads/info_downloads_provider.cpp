@@ -3798,6 +3798,7 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 				crl::guard(this, [=] {
 				})),
 			.noThumb = true,
+			.selectable = false,
 		};
 		const auto dlProbe = fields.snapshot();
 		if (dlProbe.title.isEmpty() && dlProbe.status.isEmpty()) {
@@ -3830,6 +3831,7 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 				crl::guard(this, [=] {
 				})),
 			.noThumb = true,
+			.selectable = false,
 		};
 		const auto ulProbe = fields.snapshot();
 		if (ulProbe.title.isEmpty() && ulProbe.status.isEmpty()) {

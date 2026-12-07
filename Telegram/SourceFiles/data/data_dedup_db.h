@@ -448,9 +448,8 @@ public:
 		const QString &filename);
 	// Records a successfully sent upload/forward destination: ensures the
 	// finished dedup_ul row, applies the global owner rule and returns whether
-	// the destination is a duplicate. A tracked destination always gets a
-	// chat row; an untracked one gets a minimal tracked = 0 owner row only
-	// when it becomes the owner.
+	// the destination is a duplicate. The destination always gets a chat row;
+	// the owner only decides its duplicate flag.
 	[[nodiscard]] bool recordUploadDestination(
 		const QByteArray &hash,
 		uint64 mediaId,
@@ -689,11 +688,6 @@ public:
 		int category) const;
 	[[nodiscard]] MsgId chatScanMaxMsgId(PeerId peerId) const;
 	[[nodiscard]] MsgId chatScanScannedUpto(PeerId peerId) const;
-	// True when a unique stored item row for the peer already has this
-	// hash, i.e. the content top was walked before the pause.
-	[[nodiscard]] bool chatScanContainsHash(
-		PeerId peerId,
-		const QByteArray &hash) const;
 	[[nodiscard]] MsgId chatScanUniqueHash(
 		PeerId peerId,
 		const QByteArray &hash) const;

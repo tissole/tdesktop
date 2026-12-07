@@ -195,6 +195,27 @@ void RekeyDedupUpload(const DedupUpload &upload, uint64 realId) {
 	});
 }
 
+bool RecordDedupDestination(
+		const DedupUpload &upload,
+		uint64 mediaId,
+		PeerId peer,
+		MsgId msgId) {
+	if (!mediaId || !msgId) {
+		return false;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return false;
+	}
+	return dedupDb.recordUploadDestination(
+		upload.hash,
+		mediaId,
+		upload.photo,
+		peer,
+		msgId,
+		dedupDb.isChatScanned(peer));
+}
+
 void CountUploadBatch(
 		const std::vector<std::shared_ptr<UploadBatch>> &batches,
 		size_t index,
@@ -346,7 +367,6 @@ void RemoveUploadRows(
 		PeerId peer,
 		std::vector<std::shared_ptr<FilePrepareResult>> &files) {
 	const auto dedupOff = !GetEnhancedBool("prevent_upload_duplicates");
-	const auto allPeers = !dedupOff;
 	auto &dedupDb = Core::App().downloadManager().dedupDb();
 	const auto dbOpen = dedupDb.isOpen();
 	auto seen = std::vector<QByteArray>();
@@ -361,7 +381,8 @@ void RemoveUploadRows(
 			continue;
 		}
 		const auto duplicate = ranges::contains(seen, hash)
-			|| (dbOpen && dedupDb.chatTableContainsHash(peer, hash, allPeers))
+			|| (dbOpen
+				&& dedupDb.chatTableContainsHash(peer, hash, !dedupOff))
 			|| (!dedupOff
 				&& dbOpen
 				&& dedupDb.containsHash(
@@ -487,7 +508,9 @@ void Complete(
 		}
 		if (const auto upload = ranges::find(uploads, i, &DedupUpload::index);
 			upload != end(uploads)) {
-			RekeyDedupUpload(*upload, ServerMediaId(found->c_message()));
+			const auto mediaId = ServerMediaId(found->c_message());
+			RekeyDedupUpload(*upload, mediaId);
+			RecordDedupDestination(*upload, mediaId, peer, real.msg);
 		}
 		if (const auto local = owner.message(locals[i])) {
 			ClearLocalUploadingMedia(session, locals[i]);
@@ -1263,6 +1286,23 @@ bool SendPrepared(
 	});
 	if (!resumed) {
 		uploads = FilterDedupUploads(history->peer->id, files);
+	} else {
+		for (auto i = size_t(); i != files.size(); ++i) {
+			const auto &prepared = files[i];
+			if (!IsDedupUploadType(prepared->type)) {
+				continue;
+			}
+			const auto hash = DedupUploadHash(*prepared);
+			if (hash.isEmpty()) {
+				continue;
+			}
+			uploads.push_back({
+				.hash = hash,
+				.documentId = prepared->id,
+				.index = i,
+				.photo = (prepared->type == SendMediaType::Photo),
+			});
+		}
 	}
 	if (files.empty()) {
 		session->api().sendAction(action);

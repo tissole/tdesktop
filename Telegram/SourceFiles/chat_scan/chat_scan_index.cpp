@@ -391,7 +391,7 @@ void NoteItemRemoved(not_null<HistoryItem*> item) {
 	const auto history = item->history();
 	const auto peerId = history->peer->id;
 	const auto tracked = IsScanned(peerId);
-	if (!tracked && !item->out()) {
+	if (!tracked && !item->out() && !item->from()->isBot()) {
 		return;
 	}
 	auto &db = Core::App().downloadManager().ensureDedupDb();

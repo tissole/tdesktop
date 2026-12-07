@@ -255,6 +255,7 @@ private:
 	void goodPixReady(QImage image, uint32 id);
 	[[nodiscard]] ClickHandlerPtr makeOpenPhotoHandler();
 	void clearSpoiler();
+	const style::RoundCheckbox &checkboxStyle() const override;
 
 	const not_null<PhotoData*> _data;
 	Ui::Text::String _footerName, _footerDetails;
@@ -578,6 +579,7 @@ struct ForwardSummaryFields {
 	ClickHandlerPtr action;
 	bool noThumb = false;
 	bool threeLineStatus = false;
+	bool selectable = true;
 };
 
 class ForwardSummary final : public RadialProgressItem {
@@ -617,6 +619,7 @@ private:
 	Fn<ForwardSummaryData()> _snapshot;
 	const bool _noThumb = false;
 	const bool _threeLineStatus = false;
+	const bool _selectable = true;
 	const style::OverviewFileLayout &_st;
 
 };

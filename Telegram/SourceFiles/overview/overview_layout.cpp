@@ -719,6 +719,10 @@ void Photo::paintSideRow(
 		context);
 }
 
+const style::RoundCheckbox &Photo::checkboxStyle() const {
+	return _sideRow ? st::overviewSmallCheck : st::overviewCheck;
+}
+
 void Photo::requestGoodPix() {
 	Expects(_dataMedia != nullptr);
 
@@ -1877,9 +1881,6 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 	const auto checkTop = (isSong
 		? _st.songPadding.top()
 		: (st::linksBorder + _st.filePadding.top())) + checkDelta;
-	if (selected) {
-		p.fillRect(0, 0, _width, _height, st::overviewPhotoSelectOverlay);
-	}
 	paintCheckbox(p, { checkLeft, checkTop }, selected, context);
 }
 
@@ -2308,6 +2309,7 @@ ForwardSummary::ForwardSummary(
 , _snapshot(std::move(fields.snapshot))
 , _noThumb(fields.noThumb)
 , _threeLineStatus(fields.threeLineStatus)
+, _selectable(fields.selectable)
 , _st(st) {
 	AddComponents(Info::Bit());
 	setLinks(nullptr, nullptr, std::move(fields.action));
@@ -2377,7 +2379,7 @@ void ForwardSummary::paint(
 		const QRect &clip,
 		TextSelection selection,
 		const PaintContext *context) {
-	const auto selected = (selection == FullSelection);
+	const auto selected = _selectable && (selection == FullSelection);
 	if (p.opacity() != 1. || selected) {
 	}
 	const auto nameleft = _noThumb
@@ -2514,14 +2516,13 @@ void ForwardSummary::paint(
 	const auto checkDelta = _st.fileThumbSize
 		- st::overviewCheckSkip
 		- st::overviewSmallCheck.size;
-	if (selected) {
-		p.fillRect(0, 0, _width, _height, st::overviewPhotoSelectOverlay);
+	if (_selectable) {
+		paintCheckbox(
+			p,
+			{ checkDelta, int(st::linksBorder + _st.filePadding.top()) + checkDelta },
+			selected,
+			context);
 	}
-	paintCheckbox(
-		p,
-		{ checkDelta, int(st::linksBorder + _st.filePadding.top()) + checkDelta },
-		selected,
-		context);
 }
 
 TextState ForwardSummary::getState(
@@ -2537,7 +2538,7 @@ TextState ForwardSummary::getState(
 }
 
 bool ForwardSummary::selectionConsumesClick(QPoint) const {
-	return true;
+	return _selectable;
 }
 
 void ForwardSummary::itemDataChanged() {
