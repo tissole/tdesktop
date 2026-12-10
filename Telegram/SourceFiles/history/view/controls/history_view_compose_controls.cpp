@@ -19,7 +19,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer_rpl.h"
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
+#include "bot_use/bot_use_manager.h"
 #include "bot_use/bot_use_sending.h"
+#include "bot_use/bot_use_settings.h"
 #include "boxes/star_gift_box.h"
 #include "boxes/compose_ai_box.h"
 #include "boxes/edit_caption_box.h"
@@ -106,6 +108,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
+#include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "main/session/send_as_peers.h"
@@ -4739,6 +4742,18 @@ void ComposeControls::showRichEditor() {
 	if (!_regularWindow || !_history || !_sendActionFactory) {
 		return;
 	}
+	const auto richAction = [&] {
+		auto action = _sendActionFactory();
+		if (!action.options.botUse) {
+			const auto manager = &_history->session().domain().botUse();
+			if (manager->option(
+					BotUse::Settings::Option::AutoSwitchRichEditor)) {
+				action.options.botUse = BotUse::FirstReadyBot(
+					&_history->session());
+			}
+		}
+		return action;
+	};
 	if (isEditingMessage()) {
 		const auto item = _history->owner().message(_header->editMsgId());
 		if (item) {
@@ -4758,7 +4773,7 @@ void ComposeControls::showRichEditor() {
 		Iv::Editor::ShowComposeBox(
 			_regularWindow,
 			_history->peer,
-			_sendActionFactory(),
+			richAction(),
 			sendMenuDetails(),
 			getTextWithAppliedMarkdown(),
 			crl::guard(_wrap.get(), [=] {
@@ -4782,7 +4797,7 @@ void ComposeControls::showRichEditor() {
 			return;
 		}
 		const auto expectedShortcutId = _shortcutId;
-		auto action = _sendActionFactory();
+		auto action = richAction();
 		if (!isShortcutComposeEligible()
 			|| _shortcutId != expectedShortcutId
 			|| action.options.shortcutId != expectedShortcutId) {
@@ -4822,7 +4837,7 @@ void ComposeControls::showRichEditor() {
 		Iv::Editor::ShowComposeBox(
 			_regularWindow,
 			_history->peer,
-			_sendActionFactory(),
+			richAction(),
 			sendMenuDetails(),
 			getTextWithAppliedMarkdown(),
 			crl::guard(_wrap.get(), [=] {
@@ -4848,7 +4863,7 @@ void ComposeControls::showRichEditor() {
 	Iv::Editor::ShowComposeBox(
 		_regularWindow,
 		_history->peer,
-		_sendActionFactory(),
+		richAction(),
 		sendMenuDetails(),
 		getTextWithAppliedMarkdown(),
 		crl::guard(_wrap.get(), [=] {

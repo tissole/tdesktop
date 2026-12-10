@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "export/export_settings.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "iv/iv_rich_page.h"
 #include "main/main_session.h"
 #include "storage/storage_facade.h"
 #include "storage/storage_shared_media.h"
@@ -223,6 +224,119 @@ bool TakeUniqueHashDeleted(PeerId peerId, MsgId msgId) {
 	return DeletedUniqueHashes().erase({ peerId.value, msgId.bare }) > 0;
 }
 
+void CollectRichMedia(
+		const std::vector<Iv::RichPage::Block> &blocks,
+		std::set<std::pair<uint64, bool>> &result) {
+	for (const auto &block : blocks) {
+		switch (block.kind) {
+		case Iv::RichPage::BlockKind::Photo:
+			if (block.photoId) {
+				result.insert({ block.photoId, true });
+			}
+			break;
+		case Iv::RichPage::BlockKind::Video:
+		case Iv::RichPage::BlockKind::Audio:
+		case Iv::RichPage::BlockKind::File:
+			if (block.documentId) {
+				result.insert({ block.documentId, false });
+			}
+			break;
+		case Iv::RichPage::BlockKind::GroupedMedia:
+			for (const auto &mediaItem : block.mediaItems) {
+				if (mediaItem.kind == Iv::RichPage::BlockKind::Photo
+					&& mediaItem.photoId) {
+					result.insert({ mediaItem.photoId, true });
+				} else if (mediaItem.kind == Iv::RichPage::BlockKind::Video
+					&& mediaItem.documentId) {
+					result.insert({ mediaItem.documentId, false });
+				}
+			}
+			break;
+		default:
+			break;
+		}
+		if (!block.blocks.empty()) {
+			CollectRichMedia(block.blocks, result);
+		}
+		for (const auto &listItem : block.listItems) {
+			CollectRichMedia(listItem.blocks, result);
+		}
+	}
+}
+
+[[nodiscard]] std::vector<std::pair<uint64, bool>> RichItemMedia(
+		not_null<HistoryItem*> item) {
+	auto result = std::set<std::pair<uint64, bool>>();
+	const auto collectPage = [&result](
+			const std::shared_ptr<const Iv::RichPage> &page) {
+		if (page) {
+			CollectRichMedia(page->blocks, result);
+		}
+	};
+	collectPage(item->richPage());
+	collectPage(item->fullRichPage());
+	return { begin(result), end(result) };
+}
+
+bool IsOutOrBot(not_null<HistoryItem*> item) {
+	return item->out() || item->from()->isBot();
+}
+
+void RecordRichDestinations(
+		Data::DedupDb &db,
+		not_null<HistoryItem*> item,
+		const std::vector<std::pair<uint64, bool>> &media,
+		PeerId peerId,
+		bool tracked) {
+	for (const auto &[mediaId, isPhoto] : media) {
+		const auto hash = db.hashForDocId(
+			Data::DedupDb::Table::Uploads,
+			mediaId,
+			isPhoto);
+		if (!hash.isEmpty()
+			&& db.recordUploadDestination(
+				hash,
+				mediaId,
+				isPhoto,
+				peerId,
+				item->id,
+				tracked)) {
+			MarkUniqueHashDirty(peerId, hash);
+		}
+	}
+}
+
+void RemoveRichDestinations(
+		Data::DedupDb &db,
+		not_null<HistoryItem*> item,
+		const std::vector<std::pair<uint64, bool>> &media,
+		PeerId peerId) {
+	for (const auto &[mediaId, isPhoto] : media) {
+		const auto hash = db.hashForDocId(
+			Data::DedupDb::Table::Uploads,
+			mediaId,
+			isPhoto);
+		if (!hash.isEmpty()) {
+			if (const auto hashId = db.findHashId(hash)) {
+				const auto owner = db.hashOwner(hashId);
+				if (owner
+					&& owner->exists
+					&& owner->peerId == peerId
+					&& owner->msgId == item->id) {
+					MarkUniqueHashDirty(peerId, hash);
+					if (const auto replacement = db.refreshOwner(
+							hashId,
+							peerId,
+							item->id)) {
+						MarkUniqueHashDirty(replacement->peerId, hash);
+					}
+				}
+			}
+		}
+		db.cleanupUploadMediaRefs(mediaId, isPhoto);
+	}
+}
+
 void LoadStickerIndex(not_null<Main::Session*> session, PeerId peerId) {
 	if (!LoadedStickerIndexPeers().insert(peerId.value).second) {
 		return;
@@ -342,7 +456,8 @@ void NoteItemAdded(not_null<HistoryItem*> item) {
 	const auto history = item->history();
 	const auto peerId = history->peer->id;
 	const auto sized = Classify(item);
-	if (sized.category < 0) {
+	const auto richMedia = RichItemMedia(item);
+	if (sized.category < 0 && richMedia.empty()) {
 		return;
 	}
 	auto &db = Core::App().downloadManager().ensureDedupDb();
@@ -355,6 +470,12 @@ void NoteItemAdded(not_null<HistoryItem*> item) {
 	}
 	if (tracked && item->id.bare <= db.chatScanScannedUpto(peerId).bare
 		&& db.chatScanCategoryHasItems(peerId, sized.category)) {
+		return;
+	}
+	if (!richMedia.empty()) {
+		if (tracked || IsOutOrBot(item)) {
+			RecordRichDestinations(db, item, richMedia, peerId, tracked);
+		}
 		return;
 	}
 	auto isPhoto = false;
@@ -404,6 +525,10 @@ void NoteItemRemoved(not_null<HistoryItem*> item) {
 	// so a second window (the same chat viewed from another account)
 	// must not adjust the row again.
 	if (!stored) {
+		const auto richMedia = RichItemMedia(item);
+		if (!richMedia.empty() && (tracked || IsOutOrBot(item))) {
+			RemoveRichDestinations(db, item, richMedia, peerId);
+		}
 		return;
 	}
 	auto hashId = uint64(0);
@@ -457,6 +582,19 @@ void NoteItemRemoved(not_null<HistoryItem*> item) {
 		AdjustTotals(db, *replacementRow, true, -1);
 	}
 	AdjustTotals(db, *stored, replacement ? true : stored->isDup, -1);
+	{
+		const auto richMedia = RichItemMedia(item);
+		auto remaining = std::vector<std::pair<uint64, bool>>();
+		for (const auto &media : richMedia) {
+			if (media.first != stored->mediaId
+				|| media.second != stored->isPhoto) {
+				remaining.push_back(media);
+			}
+		}
+		if (!remaining.empty()) {
+			RemoveRichDestinations(db, item, remaining, peerId);
+		}
+	}
 	db.removeChatScanItem(peerId, item->id);
 	if (tracked) {
 		BumpScanVersion();
@@ -490,15 +628,23 @@ void NoteItemMediaUpdated(not_null<HistoryItem*> item) {
 	}
 	const auto history = item->history();
 	const auto peerId = history->peer->id;
-	if (!IsScanned(peerId)) {
+	const auto richMedia = RichItemMedia(item);
+	const auto tracked = IsScanned(peerId);
+	if (!tracked && richMedia.empty()) {
 		return;
 	}
 	const auto sized = Classify(item);
-	if (sized.category < 0) {
+	if (sized.category < 0 && richMedia.empty()) {
 		return;
 	}
 	auto &db = Core::App().downloadManager().ensureDedupDb();
 	if (!db.isOpen()) {
+		return;
+	}
+	if (!richMedia.empty()) {
+		if (tracked || IsOutOrBot(item)) {
+			RecordRichDestinations(db, item, richMedia, peerId, tracked);
+		}
 		return;
 	}
 	const auto stored = db.chatScanItem(peerId, item->id);

@@ -284,6 +284,8 @@ PRIVATE
     bot_use/bot_use_peer.h
     bot_use/bot_use_sending.cpp
     bot_use/bot_use_sending.h
+    bot_use/bot_use_send_order.cpp
+    bot_use/bot_use_send_order.h
     bot_use/bot_use_settings.cpp
     bot_use/bot_use_settings.h
     bot_use/bot_use_types.cpp

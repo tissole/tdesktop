@@ -828,6 +828,7 @@ public:
 		const QByteArray &hash);
 	[[nodiscard]] std::vector<PeerId> scannedPeerIds() const;
 	void removeChatScanItem(PeerId peerId, MsgId msgId);
+	void cleanupUploadMediaRefs(uint64 mediaId, bool isPhoto);
 	void markChatScanItemDup(
 		PeerId peerId,
 		MsgId msgId,

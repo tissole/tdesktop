@@ -13,6 +13,22 @@ class Session;
 namespace BotUse {
 
 [[nodiscard]] BotId FirstReadyBot(not_null<Main::Session*> session);
+[[nodiscard]] bool DedupUploadAllowed(
+	PeerId peer,
+	const FilePrepareResult &file);
+[[nodiscard]] QByteArray RichDedupHash(const FilePrepareResult &file);
+void TrackRichDedupUpload(
+	const QByteArray &hash,
+	uint64 localId,
+	bool photo);
+void RekeyRichDedupUpload(uint64 localId, uint64 realId, bool photo);
+bool RecordRichDedupDestination(
+	const QByteArray &hash,
+	uint64 mediaId,
+	bool photo,
+	PeerId peer,
+	MsgId msgId);
+void RemoveRichDedupPending(uint64 id, bool photo);
 [[nodiscard]] BotId EditBot(not_null<HistoryItem*> item);
 [[nodiscard]] BotId DeleteBot(not_null<HistoryItem*> item);
 [[nodiscard]] bool CanEditAs(not_null<HistoryItem*> item, BotId bot);

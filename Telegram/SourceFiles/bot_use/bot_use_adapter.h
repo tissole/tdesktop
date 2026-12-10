@@ -44,6 +44,7 @@ enum class Kind {
 	Rich,
 	Edit,
 	EditRich,
+	SaveDraft,
 	Delete,
 	Upload,
 };
@@ -74,6 +75,7 @@ struct Operation {
 	int authAttempts = 0;
 	int retries = 0;
 	int refreshes = 0;
+	uint64 sendOrder = 0;
 	bool submitted = false;
 	bool channel = false;
 	bool paused = false;

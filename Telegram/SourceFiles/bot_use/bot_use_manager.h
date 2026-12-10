@@ -2,6 +2,7 @@
 
 #include "base/weak_ptr.h"
 #include "bot_use/bot_use_download_queue.h"
+#include "bot_use/bot_use_send_order.h"
 #include "bot_use/bot_use_settings.h"
 #include "bot_use/bot_use_types.h"
 
@@ -97,7 +98,8 @@ public:
 		const Api::MessageToSend &message,
 		const std::shared_ptr<FilePrepareResult> &file,
 		Completion done = {},
-		UploadCallback progress = {});
+		UploadCallback progress = {},
+		uint64 sendOrder = 0);
 	[[nodiscard]] OperationId sendLocation(
 		BotId bot,
 		const Api::SendAction &action,
@@ -120,7 +122,8 @@ public:
 		const Api::SendAction &action,
 		const std::vector<std::shared_ptr<FilePrepareResult>> &files,
 		Completion done = {},
-		UploadCallback progress = {});
+		UploadCallback progress = {},
+		uint64 sendOrder = 0);
 	[[nodiscard]] OperationId sendRichMessage(
 		BotId bot,
 		std::shared_ptr<const Iv::RichPage> page,
@@ -154,6 +157,14 @@ public:
 		std::shared_ptr<const ResourceContext> resources,
 		Api::SendOptions options = {},
 		Completion done = {});
+	OperationId saveRichDraft(
+		BotId bot,
+		PeerId peer,
+		MsgId topicRootId,
+		PeerId monoforumPeerId,
+		std::shared_ptr<const Iv::RichPage> page,
+		const std::vector<RichMediaSource> &sources,
+		Completion done = {});
 	[[nodiscard]] OperationId deleteMessages(
 		BotId bot,
 		std::vector<FullMsgId> messages,
@@ -168,6 +179,8 @@ public:
 	void cancelDownload(DownloadId id);
 	void setDownloadFallback(Fn<void(DownloadRequest, Completion)> fallback);
 	[[nodiscard]] rpl::producer<Result> downloadResults() const;
+
+	[[nodiscard]] SendOrderQueue &sendOrder();
 
 private:
 	friend class Client;
@@ -194,6 +207,7 @@ private:
 	std::map<BotId, std::unique_ptr<Client>> _pending;
 	std::vector<std::unique_ptr<Client>> _retired;
 	std::unique_ptr<DownloadQueue> _downloads;
+	SendOrderQueue _sendOrder;
 	BotId _nextBot = 1;
 	OperationId _nextOperation = 1;
 	uint64 _generation = 1;

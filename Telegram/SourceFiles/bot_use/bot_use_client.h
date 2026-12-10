@@ -63,8 +63,10 @@ private:
 	void setTyping(const Op &operation);
 	void toggleReaction(const Op &operation);
 	void sendText(const Op &operation);
+	void saveDraft(const Op &operation);
 	void repeatMessage(const Op &operation);
 	void sendMedia(const Op &operation);
+	void sendMediaNow(const Op &operation);
 	void edit(const Op &operation);
 	void remove(const Op &operation, size_t offset = 0);
 	void received(const Op &operation, const MTPUpdates &updates);

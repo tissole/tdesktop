@@ -6,6 +6,7 @@
 #include "mtproto/mtproto_auth_key.h"
 #include "mtproto/mtproto_dc_options.h"
 
+#include <QByteArray>
 #include <map>
 #include <set>
 
@@ -96,6 +97,7 @@ struct RichMediaSource {
 	std::shared_ptr<FilePrepareResult> file;
 	std::optional<MTPInputPhoto> uploadedPhoto;
 	std::optional<MTPInputDocument> uploadedDocument;
+	QByteArray dedupHash;
 };
 
 class Client;

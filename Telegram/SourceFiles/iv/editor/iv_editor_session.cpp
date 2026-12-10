@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "bot_use/bot_use_chat_state.h"
 #include "bot_use/bot_use_manager.h"
 #include "bot_use/bot_use_sending.h"
+#include "bot_use/bot_use_settings.h"
 #include "boxes/premium_preview_box.h"
 #include "chat_helpers/compose/compose_show.h"
 #include "core/application.h"
@@ -62,12 +63,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_message_serializer.h"
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
+#include "logs.h"
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "mainwidget.h"
 #include "mainwindow.h"
 #include "menu/menu_send.h"
+#include "settings.h"
 #include "settings/sections/settings_premium.h"
 #include "storage/file_upload.h"
 #include "storage/localimageloader.h"
@@ -491,6 +494,19 @@ template <typename Container>
 	return result;
 }
 
+[[nodiscard]] bool PreparedIsStickerDocument(
+		const FilePrepareResult &prepared) {
+	if (prepared.filemime == u"application/x-tgsticker"_q) {
+		return true;
+	}
+	for (const auto &attribute : DocumentAttributesFromPrepared(prepared)) {
+		if (attribute.type() == mtpc_documentAttributeSticker) {
+			return true;
+		}
+	}
+	return false;
+}
+
 [[nodiscard]] QVector<MTPInputDocument> ToInputDocumentVector(
 		const std::vector<MTPInputDocument> &stickers) {
 	auto result = QVector<MTPInputDocument>();
@@ -607,6 +623,11 @@ public:
 		Fn<void()> onMigrated,
 		ComposeBoxOptions options,
 		base::weak_ptr<Window::SessionController> controller) {
+		if (!action.options.botUse
+			&& session->domain().botUse().option(
+				BotUse::Settings::Option::AutoSwitchRichEditor)) {
+			action.options.botUse = BotUse::FirstReadyBot(session);
+		}
 		const auto history = action.history;
 		auto composeThreadKey = std::optional<ComposeThreadKey>();
 		auto page = std::make_shared<RichPage>();
@@ -749,7 +770,14 @@ public:
 		auto attachments = base::take(_attachments);
 		_mediaBatches.clear();
 		for (const auto &attachment : attachments) {
+			if (attachment.dedupId
+				&& attachment.state != AttachmentState::Ready) {
+				BotUse::RemoveRichDedupPending(
+					attachment.dedupId,
+					attachment.dedupPhoto);
+			}
 			if (attachment.botUploadId) {
+				_session->uploader().removeExternalUpload(attachment.uploadId);
 				_session->domain().botUse().cancel(attachment.botUploadId);
 			} else if (attachment.state != AttachmentState::Ready) {
 				_session->uploader().cancel(attachment.uploadId);
@@ -793,6 +821,9 @@ private:
 		MTPInputPhoto inputPhoto;
 		MTPInputDocument inputDocument;
 		uint64 serverMediaId = 0;
+		QByteArray dedupHash;
+		uint64 dedupId = 0;
+		bool dedupPhoto = false;
 		uint64 accessHash = 0;
 		QByteArray fileReference;
 		::Data::FileOrigin origin;
@@ -868,9 +899,11 @@ private:
 		: ShowWindowDescriptor::SubmitType::Save)
 	, _articleId(articleId)
 	, _composeAction(std::move(action))
-	, _botUse(bot.value_or((_mode == Mode::Compose && _composeAction)
-		? _composeAction->options.botUse
-		: 0))
+	, _botUse((bot && *bot)
+		? *bot
+		: ((_mode == Mode::Compose && _composeAction)
+			? _composeAction->options.botUse
+			: 0))
 	, _sendMenuDetails(std::move(sendMenuDetails))
 	, _composeOptions(std::move(composeOptions))
 	, _edited(std::move(edited))
@@ -1537,6 +1570,7 @@ private:
 		showToast(tr::lng_article_submit_empty(tr::now));
 	}
 
+
 	[[nodiscard]] bool pageContainsAttachment(
 			const std::vector<RichPage::Block> &blocks,
 			const AttachmentRecord &attachment) const {
@@ -1695,6 +1729,9 @@ private:
 
 	[[nodiscard]] auto submittedBotUseMediaSources() const
 		-> std::vector<BotUse::RichMediaSource>;
+	[[nodiscard]] auto draftBotUseMediaSources(
+		const RichPage &page) const
+	-> std::vector<BotUse::RichMediaSource>;
 	[[nodiscard]] BotUse::Completion botUseEditCompletion();
 	void finishBotUseEdit(const BotUse::Result &result);
 
@@ -1864,6 +1901,20 @@ private:
 			editMessageOptions(not_null{ item }),
 			[weak = base::make_weak(this)](mtpRequestId) {
 				if (const auto session = weak.get()) {
+					for (const auto &attachment : session->_attachments) {
+						if (attachment.dedupHash.isEmpty()
+							|| !attachment.serverMediaId
+							|| attachment.state != AttachmentState::Ready
+							|| !session->submittedPageContainsAttachment(attachment)) {
+							continue;
+						}
+						BotUse::RecordRichDedupDestination(
+							attachment.dedupHash,
+							attachment.serverMediaId,
+							attachment.dedupPhoto,
+							session->_articleId.peer,
+							session->_articleId.msg);
+					}
 					session->finishSubmittedWork();
 				}
 			},
@@ -2911,19 +2962,35 @@ private:
 			0);
 		if (insertMode == AttachmentInsertMode::Deferred) {
 			auto block = std::optional<RichPage::Block>();
+			auto duplicate = false;
+			auto sticker = false;
 			if (prepared && editor) {
-				const auto uploadId = createAttachmentUpload(
-					std::move(meta),
-					std::move(prepared),
-					std::move(originalImage));
-				if (uploadId && !_attachments.empty()) {
-					block = makeAttachmentBlock(_attachments.back());
-					_deferredUploads.emplace(*uploadId);
-					pendingDeferredUpload(batchId, *uploadId);
+				if (meta.blockKind == RichPage::BlockKind::File
+					&& PreparedIsStickerDocument(*prepared)) {
+					sticker = true;
+				} else if (!BotUse::DedupUploadAllowed(_peer->id, *prepared)) {
+					duplicate = true;
+				} else {
+					const auto uploadId = createAttachmentUpload(
+						std::move(meta),
+						std::move(prepared),
+						std::move(originalImage));
+					if (uploadId && !_attachments.empty()) {
+						block = makeAttachmentBlock(_attachments.back());
+						_deferredUploads.emplace(*uploadId);
+						pendingDeferredUpload(batchId, *uploadId);
+					}
 				}
 			}
-			if (!block) {
+			if (!block && !duplicate && !sticker) {
 				showAttachmentFailedToast();
+			} else if (duplicate) {
+				showToast(tr::lng_tm_ul_duplicates_skipped(
+					tr::now,
+					lt_count,
+					1));
+			} else if (sticker) {
+				showUnsupportedMediaToast(batchId);
 			}
 			deferredAttachmentReady(batchId, order, std::move(block));
 			maybeContinueDeferredSubmit();
@@ -2961,6 +3028,28 @@ private:
 		}
 		meta.blockKind = resolved;
 		const auto replacing = IsReplacing(insertMode, replaceTarget);
+		if (resolved == RichPage::BlockKind::File
+			&& PreparedIsStickerDocument(*prepared)) {
+			if (!replacing) {
+				markMediaBatchItemSkipped(batchId, order);
+				flushMediaBatch(batchId);
+			}
+			showUnsupportedMediaToast(batchId);
+			maybeContinueDeferredSubmit();
+			return;
+		}
+		if (!BotUse::DedupUploadAllowed(_peer->id, *prepared)) {
+			if (!replacing) {
+				markMediaBatchItemSkipped(batchId, order);
+				flushMediaBatch(batchId);
+			}
+			showToast(tr::lng_tm_ul_duplicates_skipped(
+				tr::now,
+				lt_count,
+				1));
+			maybeContinueDeferredSubmit();
+			return;
+		}
 		if (exceedsMediaLimitWith(replacing ? 0 : 1)) {
 			if (!replacing) {
 				markMediaBatchItemSkipped(batchId, order);
@@ -3102,12 +3191,32 @@ private:
 			&& record.localMediaId) {
 			_originalMediaImages[record.localMediaId] = std::move(originalImage);
 		}
+		if (record.caption.isEmpty()) {
+			const auto byFilename = GetEnhancedBool("caption_from_file_name")
+				|| (GetEnhancedBool("filename_as_caption")
+					&& record.blockKind == RichPage::BlockKind::Video);
+			if (byFilename) {
+				record.caption = !prepared->filename.isEmpty()
+					? prepared->filename
+					: QFileInfo(prepared->filepath).fileName();
+			}
+		}
 
 		_attachments.push_back(std::move(record));
+		auto &stored = _attachments.back();
+		stored.dedupHash = BotUse::RichDedupHash(*prepared);
+		stored.dedupPhoto = (prepared->type == SendMediaType::Photo);
+		if (!stored.dedupHash.isEmpty() && stored.localMediaId) {
+			BotUse::TrackRichDedupUpload(
+				stored.dedupHash,
+				stored.localMediaId,
+				stored.dedupPhoto);
+			stored.dedupId = stored.localMediaId;
+		}
 		if (_botUse) {
 			BotUse::PrepareLocalMediaPreview(_session, prepared);
 			_attachments.back().prepared = prepared;
-			_attachments.back().botUploadId
+			const auto botUploadId
 				= _session->domain().botUse().uploadMedia(
 					_botUse,
 					_peer->id,
@@ -3120,6 +3229,8 @@ private:
 							if (!attachment) {
 								return;
 							}
+							session->_session->uploader().removeExternalUpload(
+								uploadId);
 							if (result.state
 									!= BotUse::OperationState::Completed
 								|| !result.media) {
@@ -3146,12 +3257,45 @@ private:
 								|| attachment->localMediaId != progress.id) {
 								return;
 							}
+							session->_session->uploader().updateExternalUpload(
+								uploadId,
+								progress.offset);
 							BotUse::ApplyLocalMediaUploadProgress(
 								session->_session,
 								progress);
 							session->requestEditorUpdate();
 						}
 					});
+			_attachments.back().botUploadId = botUploadId;
+			if (botUploadId) {
+				_session->uploader().setExternalUpload({
+					.itemId = uploadId,
+					.name = !prepared->filename.isEmpty()
+						? prepared->filename
+						: prepared->filepath,
+					.path = prepared->filepath,
+					.total = prepared->filesize
+						? prepared->filesize
+						: prepared->partssize,
+				});
+				_session->uploader().setExternalUploadCancel(
+					uploadId,
+					[weak = base::make_weak(this), botUploadId] {
+						if (const auto session = weak.get()) {
+							session->_session->domain().botUse().cancel(
+								botUploadId);
+						}
+					});
+				_session->uploader().setExternalUploadPause(
+					uploadId,
+					[weak = base::make_weak(this), botUploadId](bool paused) {
+						if (const auto session = weak.get()) {
+							session->_session->domain().botUse().setPaused(
+								botUploadId,
+								paused);
+						}
+					});
+			}
 		} else {
 			_session->uploader().upload(uploadId, prepared);
 		}
@@ -3447,6 +3591,16 @@ private:
 			markAttachmentFailed(uploadId);
 			return;
 		}
+		if (!attachment->dedupHash.isEmpty()
+			&& attachment->dedupId
+			&& attachment->serverMediaId
+			&& attachment->dedupId != attachment->serverMediaId) {
+			BotUse::RekeyRichDedupUpload(
+				attachment->dedupId,
+				attachment->serverMediaId,
+				attachment->dedupPhoto);
+			attachment->dedupId = attachment->serverMediaId;
+		}
 		if (_editor) {
 			auto patched = true;
 			_editor->applyExternalRichPageMutation([&](RichPage &page) {
@@ -3528,6 +3682,16 @@ private:
 			markAttachmentFailed(uploadId);
 			return;
 		}
+		if (!attachment->dedupHash.isEmpty()
+			&& attachment->dedupId
+			&& attachment->serverMediaId
+			&& attachment->dedupId != attachment->serverMediaId) {
+			BotUse::RekeyRichDedupUpload(
+				attachment->dedupId,
+				attachment->serverMediaId,
+				attachment->dedupPhoto);
+			attachment->dedupId = attachment->serverMediaId;
+		}
 		if (_editor) {
 			auto patched = true;
 			_editor->applyExternalRichPageMutation([&](RichPage &page) {
@@ -3565,6 +3729,12 @@ private:
 			attachment->finalizationRequestId);
 		attachment->botUploadId = 0;
 		attachment->state = AttachmentState::Failed;
+		if (attachment->dedupId) {
+			BotUse::RemoveRichDedupPending(
+				attachment->dedupId,
+				attachment->dedupPhoto);
+			attachment->dedupId = 0;
+		}
 		BotUse::FailLocalMediaUpload(
 			_session,
 			attachment->localMediaId,
@@ -3929,9 +4099,14 @@ private:
 		const auto erasedUploadId = i->uploadId;
 		const auto state = i->state;
 		const auto botUploadId = i->botUploadId;
+		const auto dedupId = i->dedupId;
+		const auto dedupPhoto = i->dedupPhoto;
 		const auto finalizationRequestId = i->finalizationRequestId;
 		detachMediaBatchUpload(erasedUploadId);
 		_attachments.erase(i);
+		if (dedupId) {
+			BotUse::RemoveRichDedupPending(dedupId, dedupPhoto);
+		}
 		if (botUploadId) {
 			_session->domain().botUse().cancel(botUploadId);
 		} else if (state != AttachmentState::Ready) {
@@ -4598,6 +4773,28 @@ private:
 
 };
 
+auto ArticleSession::draftBotUseMediaSources(
+		const RichPage &page) const
+-> std::vector<BotUse::RichMediaSource> {
+	auto sources = std::vector<BotUse::RichMediaSource>();
+	for (const auto &attachment : _attachments) {
+		if (attachment.state == AttachmentState::Ready
+			&& attachment.serverMediaId
+			&& pageContainsAttachment(page.blocks, attachment)) {
+			sources.push_back({
+				.id = attachment.serverMediaId,
+				.photo = attachment.blockKind == RichPage::BlockKind::Photo,
+				.uploadedPhoto = attachment.serverPhoto
+					? std::make_optional(attachment.inputPhoto) : std::nullopt,
+				.uploadedDocument = attachment.serverDocument
+					? std::make_optional(attachment.inputDocument) : std::nullopt,
+				.dedupHash = attachment.dedupHash,
+			});
+		}
+	}
+	return sources;
+}
+
 auto ArticleSession::submittedBotUseMediaSources() const
 -> std::vector<BotUse::RichMediaSource> {
 	auto sources = std::vector<BotUse::RichMediaSource>();
@@ -4612,6 +4809,7 @@ auto ArticleSession::submittedBotUseMediaSources() const
 					? std::make_optional(attachment.inputPhoto) : std::nullopt,
 				.uploadedDocument = attachment.serverDocument
 					? std::make_optional(attachment.inputDocument) : std::nullopt,
+				.dedupHash = attachment.dedupHash,
 			});
 		}
 	}
@@ -4637,6 +4835,20 @@ void ArticleSession::finishBotUseEdit(const BotUse::Result &result) {
 			}
 		}
 		_session->data().sendHistoryChangeNotifications();
+		for (const auto &attachment : _attachments) {
+			if (attachment.dedupHash.isEmpty()
+				|| !attachment.serverMediaId
+				|| attachment.state != AttachmentState::Ready
+				|| !submittedPageContainsAttachment(attachment)) {
+				continue;
+			}
+			BotUse::RecordRichDedupDestination(
+				attachment.dedupHash,
+				attachment.serverMediaId,
+				attachment.dedupPhoto,
+				_articleId.peer,
+				_articleId.msg);
+		}
 	} else if (!result.error.silent()) {
 		showToast(result.error.type.isEmpty()
 			? tr::lng_edit_error(tr::now) : result.error.type);
@@ -4821,6 +5033,25 @@ void ArticleSession::saveRichDraftNow() {
 	if (!cloudDraft) {
 		return;
 	}
+	if (_botUse && prepared->richMessage) {
+		_richDraftAutosaveRetryPending = false;
+		const auto weak = weak_from_this();
+		_session->domain().botUse().saveRichDraft(
+			_botUse,
+			history->peer->id,
+			topicRootId,
+			monoforumPeerId,
+			prepared->richMessage,
+			draftBotUseMediaSources(*prepared->richMessage),
+			[weak](const BotUse::Result &result) {
+				if (const auto session = weak.lock()) {
+					session->_richDraftAutosaveRetryPending
+						= (result.state
+							!= BotUse::OperationState::Completed);
+				}
+			});
+		return;
+	}
 	_richDraftAutosaveRetryPending = (_session->api().saveDraftToCloud(
 		not_null{ thread },
 		*cloudDraft) == 0);
@@ -4879,6 +5110,29 @@ void ArticleSession::saveRichDraftForClose(uint64 generation) {
 	}
 	_closeDraftSaveWaiting = false;
 	_richDraftAutosaveRetryPending = false;
+	if (_botUse && prepared->richMessage) {
+		const auto weak = weak_from_this();
+		_session->domain().botUse().saveRichDraft(
+			_botUse,
+			history->peer->id,
+			topicRootId,
+			monoforumPeerId,
+			prepared->richMessage,
+			draftBotUseMediaSources(*prepared->richMessage),
+			[weak, generation](const BotUse::Result &result) {
+				if (const auto session = weak.lock()) {
+					if (result.state
+							== BotUse::OperationState::Completed) {
+						session->closeWithDraftSaveDone(generation);
+					} else {
+						session->closeWithDraftSaveFailed(
+							generation,
+							result.error.type);
+					}
+				}
+			});
+		return;
+	}
 	_closeDraftSaveRequestId = _session->api().saveDraftToCloud(
 		not_null{ thread },
 		*cloudDraft,

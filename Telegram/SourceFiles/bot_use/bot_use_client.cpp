@@ -86,6 +86,10 @@ void Client::cancel(OperationId id) {
 		if ((*i)->result.operation == id) {
 			const auto operation = *i;
 			_queue.erase(i);
+			if (operation->sendOrder) {
+				_manager->sendOrder().advance(operation->sendOrder);
+				operation->sendOrder = 0;
+			}
 			operation->result.state = OperationState::Cancelled;
 			operation->result.error = { u"OPERATION_CANCELLED"_q };
 			notify(operation);
@@ -548,8 +552,11 @@ Error Client::prepareRich(const Op &operation) {
 			return { u"RICH_MEDIA_UNAVAILABLE"_q };
 		}
 	}
+	const auto mode = (operation->kind == Kind::SaveDraft)
+		? Iv::SerializeInputRichMessageMode::Draft
+		: Iv::SerializeInputRichMessageMode::FinalSubmit;
 	const auto serialized = Iv::SerializeInputRichMessage(
-		richResources(), *operation->page, Iv::SerializeInputRichMessageMode::FinalSubmit);
+		richResources(), *operation->page, mode);
 	if (serialized.status != Iv::SerializeInputRichMessageStatus::Success || !serialized.value) {
 		return { serialized.status == Iv::SerializeInputRichMessageStatus::EmptyContent
 			? u"RICH_MESSAGE_EMPTY"_q : u"RICH_MESSAGE_INVALID"_q };
@@ -608,7 +615,8 @@ void Client::send(const Op &operation) {
 		finish(operation);
 		return;
 	}
-	if (operation->kind == Kind::Rich || operation->kind == Kind::EditRich) {
+	if (operation->kind == Kind::Rich || operation->kind == Kind::EditRich
+		|| operation->kind == Kind::SaveDraft) {
 		if (const auto error = prepareRich(operation)) {
 			finish(operation, OperationState::Failed, error);
 			return;
@@ -620,6 +628,8 @@ void Client::send(const Op &operation) {
 		remove(operation);
 	} else if (Editing(operation->kind)) {
 		edit(operation);
+	} else if (operation->kind == Kind::SaveDraft) {
+		saveDraft(operation);
 	} else if (operation->kind == Kind::Media || operation->kind == Kind::Album
 		|| (operation->webPage && !operation->webPage->removed && !operation->webPage->url.isEmpty())) {
 		sendMedia(operation);
@@ -689,6 +699,31 @@ void Client::sendText(const Op &operation) {
 		Fn<void(const MTPUpdates &)>([=](const MTPUpdates &result) { received(operation, result); }));
 }
 
+void Client::saveDraft(const Op &operation) {
+	using Flag = MTPmessages_SaveDraft::Flag;
+	const auto &action = operation->action;
+	const auto &reply = action.reply;
+	const auto flags = (operation->rich ? Flag::f_rich_message : Flag())
+		| ((reply.messageId || reply.topicRootId || reply.monoforumPeerId)
+			? Flag::f_reply_to : Flag());
+	operation->submitted = true;
+	rpc(operation, MTPmessages_SaveDraft(
+		MTP_flags(flags),
+		ReplyToMTP(action, _record.info.userId),
+		peer(action.peer),
+		MTP_string(QString()),
+		MTPVector<MTPMessageEntity>(),
+		MTP_inputMediaWebPage(
+			MTP_flags(MTPDinputMediaWebPage::Flag::f_optional),
+			MTP_string()),
+		MTP_long(0),
+		MTPSuggestedPost(),
+		operation->rich.value_or(MTPInputRichMessage())),
+		Fn<void(const MTPBool &)>([=](const MTPBool &) {
+			finish(operation);
+		}));
+}
+
 void Client::repeatMessage(const Op &operation) {
 	const auto &action = operation->action;
 	const auto top = action.reply.topicRootId;
@@ -720,6 +755,20 @@ void Client::repeatMessage(const Op &operation) {
 }
 
 void Client::sendMedia(const Op &operation) {
+	if (!operation->sendOrder) {
+		sendMediaNow(operation);
+		return;
+	}
+	_manager->sendOrder().wait(operation->sendOrder, [
+			weak = base::make_weak(this),
+			operation] {
+		if (const auto strong = weak.get()) {
+			strong->sendMediaNow(operation);
+		}
+	});
+}
+
+void Client::sendMediaNow(const Op &operation) {
 	const auto &action = operation->action;
 	const auto reply = bool(action.reply) || bool(action.reply.topicRootId);
 	if (operation->kind == Kind::Album) {
@@ -1092,6 +1141,10 @@ void Client::failed(
 
 void Client::finish(const Op &operation, OperationState state, Error error) {
 	if (!active(operation)) { return; }
+	if (operation->sendOrder) {
+		_manager->sendOrder().advance(operation->sendOrder);
+		operation->sendOrder = 0;
+	}
 	operation->finishing = true;
 	for (const auto id : base::take(operation->requests)) { _sender->request(id).cancel(); }
 	if (_uploader) {

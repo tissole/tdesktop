@@ -662,6 +662,99 @@ struct LocalUploadTarget {
 
 } // namespace
 
+bool DedupUploadAllowed(PeerId peer, const FilePrepareResult &file) {
+	if (!IsDedupUploadType(file.type)) {
+		return true;
+	}
+	const auto hash = DedupUploadHash(file);
+	if (hash.isEmpty()) {
+		return true;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return true;
+	}
+	const auto dedupOff = !GetEnhancedBool("prevent_upload_duplicates");
+	if (dedupDb.chatTableContainsHash(peer, hash, !dedupOff)) {
+		return false;
+	}
+	return dedupOff
+		|| !dedupDb.containsHash(Data::DedupDb::Table::Uploads, hash);
+}
+
+QByteArray RichDedupHash(const FilePrepareResult &file) {
+	return IsDedupUploadType(file.type)
+		? DedupUploadHash(file)
+		: QByteArray();
+}
+
+void TrackRichDedupUpload(
+		const QByteArray &hash,
+		uint64 localId,
+		bool photo) {
+	if (hash.isEmpty() || !localId) {
+		return;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return;
+	}
+	dedupDb.insert(Data::DedupDb::Table::Uploads, {
+		.hash = hash,
+		.documentId = localId,
+		.isPhoto = photo,
+		.status = u"u"_q,
+	});
+}
+
+void RekeyRichDedupUpload(uint64 localId, uint64 realId, bool photo) {
+	if (!localId || !realId || localId == realId) {
+		return;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return;
+	}
+	dedupDb.rekey(
+		Data::DedupDb::Table::Uploads,
+		localId,
+		realId,
+		photo);
+}
+
+bool RecordRichDedupDestination(
+		const QByteArray &hash,
+		uint64 mediaId,
+		bool photo,
+		PeerId peer,
+		MsgId msgId) {
+	if (hash.isEmpty() || !mediaId || !msgId) {
+		return false;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return false;
+	}
+	return dedupDb.recordUploadDestination(
+		hash,
+		mediaId,
+		photo,
+		peer,
+		msgId,
+		dedupDb.isChatScanned(peer));
+}
+
+void RemoveRichDedupPending(uint64 id, bool photo) {
+	if (!id) {
+		return;
+	}
+	auto &dedupDb = Core::App().downloadManager().dedupDb();
+	if (!dedupDb.isOpen()) {
+		return;
+	}
+	dedupDb.removePending(Data::DedupDb::Table::Uploads, id, photo);
+}
+
 BotId FirstReadyBot(not_null<Main::Session*> session) {
 	const auto usable = [](const BotInfo &info) {
 		return info.userId
@@ -1312,6 +1405,26 @@ bool SendPrepared(
 		session->api().sendAction(action);
 		return true;
 	}
+	auto &order = session->domain().botUse().sendOrder();
+	if (!resumed) {
+		const auto &bots = session->domain().botUse().bots();
+		auto ready = std::vector<BotId>();
+		ready.reserve(bots.size());
+		for (const auto &botInfo : bots) {
+			if (botInfo.id && botInfo.userId && botInfo.state == State::Ready) {
+				ready.push_back(botInfo.id);
+			}
+		}
+		bot = order.pickBot(ready, bot);
+		action.options.botUse = bot;
+		if (const auto error = ValidateSend(bot, action)) {
+			ShowSendError(history, error);
+			return false;
+		}
+	}
+	for (const auto &prepared : files) {
+		prepared->to.options.botUse = bot;
+	}
 	auto batches = std::vector<std::shared_ptr<UploadBatch>>();
 	for (const auto &prepared : files) {
 		if (const auto batch = prepared->batch; batch && !batch->sessionId) {
@@ -1395,14 +1508,21 @@ bool SendPrepared(
 		uploads,
 		batches,
 		done);
+	const auto ticket = order.enqueue(history->peer->id);
+	order.botStarted(bot);
+	const auto released = [=](const Result &result) {
+		session->domain().botUse().sendOrder().botFinished(bot);
+		completion(result);
+	};
 	auto operation = OperationId();
 	if (files.size() > 1) {
 		operation = session->domain().botUse().sendAlbum(
 			bot,
 			action,
 			files,
-			completion,
-			LocalUploadProgress(session, std::move(targets), resume));
+			released,
+			LocalUploadProgress(session, std::move(targets), resume),
+			ticket);
 	} else {
 		auto message = Api::MessageToSend(action);
 		message.textWithTags = files.front()->caption;
@@ -1410,10 +1530,13 @@ bool SendPrepared(
 			bot,
 			message,
 			files.front(),
-			completion,
-			LocalUploadProgress(session, std::move(targets), resume));
+			released,
+			LocalUploadProgress(session, std::move(targets), resume),
+			ticket);
 	}
 	if (!operation) {
+		order.advance(ticket);
+		order.botFinished(bot);
 		RemoveUploadRows(session, locals);
 		forget(false);
 		RemoveBotResume(session, files);
@@ -1674,11 +1797,43 @@ bool SendRich(
 	item->applyLocalRichPage(page);
 	history->session().botUseChats().beginSend(id, info.userId);
 	history->session().api().sendAction(action);
+	auto dedupSources = std::vector<RichMediaSource>();
+	for (const auto &source : sources) {
+		if (!source.dedupHash.isEmpty() && source.id) {
+			dedupSources.push_back(source);
+		}
+	}
+	auto completion = [
+			peer = history->peer->id,
+			dedupSources = std::move(dedupSources),
+			done = std::move(done)](const Result &result) mutable {
+		const auto sent = (result.state == OperationState::Completed)
+			&& !result.messages.empty()
+			&& result.messages.front().peer == peer;
+		if (sent) {
+			const auto msg = result.messages.front().msg;
+			for (const auto &source : dedupSources) {
+				RecordRichDedupDestination(
+					source.dedupHash,
+					source.id,
+					source.photo,
+					peer,
+					msg);
+			}
+		} else {
+			for (const auto &source : dedupSources) {
+				RemoveRichDedupPending(source.id, source.photo);
+			}
+		}
+		if (done) {
+			done(result);
+		}
+	};
 	const auto operation = history->session().domain().botUse().sendRichMessage(
 		bot,
 		page,
 		action,
-		CompletionFor(history, { id }, std::move(done)),
+		CompletionFor(history, { id }, std::move(completion)),
 		sources,
 		LocalUploadProgress(&history->session(), std::move(targets)));
 	if (!operation) {

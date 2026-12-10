@@ -563,9 +563,11 @@ OperationId Manager::sendMedia(
 		const Api::MessageToSend &message,
 		const std::shared_ptr<FilePrepareResult> &file,
 		Completion done,
-		UploadCallback progress) {
+		UploadCallback progress,
+		uint64 sendOrder) {
 	auto op = makeOperation(bot, std::move(done), std::move(progress));
 	op->kind = Kind::Media;
+	op->sendOrder = sendOrder;
 	op->validation = SnapshotAction(message.action, op->action);
 	op->media.emplace_back();
 	const auto error = file
@@ -637,9 +639,11 @@ OperationId Manager::sendAlbum(
 		const Api::SendAction &action,
 		const std::vector<std::shared_ptr<FilePrepareResult>> &files,
 		Completion done,
-		UploadCallback progress) {
+		UploadCallback progress,
+		uint64 sendOrder) {
 	auto op = makeOperation(bot, std::move(done), std::move(progress));
 	op->kind = Kind::Album;
+	op->sendOrder = sendOrder;
 	op->validation = SnapshotAction(action, op->action);
 	if (files.empty() || files.size() > 10) {
 		op->validation = { u"ALBUM_SIZE_INVALID"_q };
@@ -750,6 +754,25 @@ OperationId Manager::editRichMessage(
 	return submit(std::move(op));
 }
 
+OperationId Manager::saveRichDraft(
+	BotId bot,
+	PeerId peer,
+	MsgId topicRootId,
+	PeerId monoforumPeerId,
+	std::shared_ptr<const Iv::RichPage> page,
+	const std::vector<RichMediaSource> &sources,
+	Completion done) {
+	auto op = makeOperation(bot, std::move(done));
+	op->kind = Kind::SaveDraft;
+	op->action.peer = peer;
+	op->action.reply.topicRootId = topicRootId;
+	op->action.reply.monoforumPeerId = monoforumPeerId;
+	op->validation = page
+		? SnapshotRich(*page, sources, *op)
+		: Error{ u"RICH_MESSAGE_EMPTY"_q };
+	return submit(std::move(op));
+}
+
 OperationId Manager::deleteMessages(
 		BotId bot, std::vector<FullMsgId> messages, Completion done) {
 	auto op = makeOperation(bot, std::move(done));
@@ -794,6 +817,10 @@ void Manager::cancelDownload(DownloadId id) {
 void Manager::setDownloadFallback(
 		Fn<void(DownloadRequest, Completion)> fallback) {
 	_downloads->setFallback(std::move(fallback));
+}
+
+SendOrderQueue &Manager::sendOrder() {
+	return _sendOrder;
 }
 
 rpl::producer<Result> Manager::downloadResults() const {

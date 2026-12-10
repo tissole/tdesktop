@@ -19,7 +19,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_send_progress.h"
 #include "api/api_unread_things.h"
 #include "base/random.h"
+#include "bot_use/bot_use_manager.h"
 #include "bot_use/bot_use_sending.h"
+#include "bot_use/bot_use_settings.h"
 #include "boxes/compose_ai_box.h"
 #include "bulk_forward/bulk_forward_entry.h"
 #include "ui/boxes/confirm_box.h"
@@ -202,6 +204,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/item_text_options.h"
 #include "main/main_app_config.h"
+#include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "main/session/send_as_peers.h"
@@ -1657,10 +1660,16 @@ void HistoryWidget::showRichEditor() {
 			setFieldText(text);
 		});
 	}
+	auto action = prepareSendAction({});
+	if (!action.options.botUse
+		&& session().domain().botUse().option(
+			BotUse::Settings::Option::AutoSwitchRichEditor)) {
+		action.options.botUse = BotUse::FirstReadyBot(&session());
+	}
 	Iv::Editor::ShowComposeBox(
 		window,
 		_history->peer,
-		prepareSendAction({}),
+		std::move(action),
 		sendMenuDetails(),
 		_field->getTextWithAppliedMarkdown(),
 		crl::guard(this, [=] {

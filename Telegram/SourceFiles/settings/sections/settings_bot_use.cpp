@@ -179,6 +179,18 @@ void AddAnimatedButton(
 			},
 		};
 	});
+	const auto richId = BotUse::Settings::Option::AutoSwitchRichEditor.id;
+	builder.add(nullptr, [=] {
+		return Builder::SearchEntry{
+			.id = BotUse::Settings::ControlId(richId),
+			.title = BotUse::Settings::OptionTitle(richId),
+			.keywords = {
+				u"bot"_q,
+				u"rich"_q,
+				u"editor"_q,
+			},
+		};
+	});
 });
 
 } // namespace
@@ -238,6 +250,9 @@ void BotUseSettings::setupContent() {
 	addToggleOption(
 		behavior,
 		BotUse::Settings::Option::DisableTypingStatus);
+	addToggleOption(
+		behavior,
+		BotUse::Settings::Option::AutoSwitchRichEditor);
 
 	refreshBots();
 	controller()->session().domain().botUse().changes(

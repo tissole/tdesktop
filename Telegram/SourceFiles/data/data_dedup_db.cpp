@@ -2075,6 +2075,7 @@ public:
 		const QByteArray &hash);
 	[[nodiscard]] std::vector<PeerId> scannedPeerIds() const;
 	void removeChatScanItem(PeerId peerId, MsgId msgId);
+	void cleanupUploadMediaRefs(uint64 mediaId, bool isPhoto);
 	void markChatScanItemDup(
 		PeerId peerId,
 		MsgId msgId,
@@ -4143,6 +4144,30 @@ void DedupDb::Impl::refreshChatScanRefs(
 	for (const auto hashId : hashIds) {
 		cleanupHashRefs(hashId);
 	}
+}
+
+void DedupDb::Impl::cleanupUploadMediaRefs(uint64 mediaId, bool isPhoto) {
+	if (!_open || !mediaId) {
+		return;
+	}
+	auto hashIds = std::set<uint64>();
+	{
+		QSqlQuery q(_db);
+		q.prepare(u"SELECT hash_id FROM " + TableName(Table::Uploads)
+			+ u" WHERE doc_id = :doc_id AND is_photo = :is_photo"_q);
+		q.bindValue(u":doc_id"_q, QVariant::fromValue(
+			static_cast<qulonglong>(mediaId)));
+		q.bindValue(u":is_photo"_q, isPhoto ? 1 : 0);
+		if (q.exec()) {
+			while (q.next()) {
+				const auto hashId = q.value(0).toULongLong();
+				if (hashId) {
+					hashIds.insert(hashId);
+				}
+			}
+		}
+	}
+	refreshChatScanRefs(hashIds, { { mediaId, isPhoto } });
 }
 
 void DedupDb::Impl::insertDlResume(const DlResumeRecord &record) {
@@ -8458,6 +8483,10 @@ std::vector<PeerId> DedupDb::scannedPeerIds() const {
 
 void DedupDb::removeChatScanItem(PeerId peerId, MsgId msgId) {
 	_impl->removeChatScanItem(peerId, msgId);
+}
+
+void DedupDb::cleanupUploadMediaRefs(uint64 mediaId, bool isPhoto) {
+	_impl->cleanupUploadMediaRefs(mediaId, isPhoto);
 }
 
 void DedupDb::markChatScanItemDup(

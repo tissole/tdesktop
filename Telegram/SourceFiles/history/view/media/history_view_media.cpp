@@ -557,7 +557,8 @@ void Media::repaint() const {
 }
 
 Ui::Text::String Media::createCaption(not_null<HistoryItem*> item) const {
-	if (item->emptyText() || _isWebpagePart) {
+	if (item->emptyText() || _isWebpagePart
+		|| item->richPage() || item->fullRichPage()) {
 		return {};
 	}
 	const auto minResizeWidth = st::minPhotoSize
