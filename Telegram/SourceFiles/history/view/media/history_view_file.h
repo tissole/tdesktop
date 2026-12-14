@@ -106,7 +106,7 @@ protected:
 	virtual float64 dataProgress() const = 0;
 	virtual bool dataFinished() const = 0;
 	virtual bool dataLoaded() const = 0;
-	[[nodiscard]] bool dataPaused() const;
+	[[nodiscard]] virtual bool dataPaused() const;
 
 	struct AnimationData {
 		template <typename Callback>

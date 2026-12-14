@@ -27,6 +27,7 @@ enum class OptionId {
 	DisableTypingStatus,
 	AutoSwitchRichEditor,
 	AllowReplyAndRepeatBots,
+	RotateDownloadsOnFlood,
 	Count,
 };
 
@@ -44,6 +45,8 @@ inline constexpr auto AutoSwitchRichEditor
 	= Key<bool>{ OptionId::AutoSwitchRichEditor };
 inline constexpr auto AllowReplyAndRepeatBots
 	= Key<bool>{ OptionId::AllowReplyAndRepeatBots };
+inline constexpr auto RotateDownloadsOnFlood
+	= Key<bool>{ OptionId::RotateDownloadsOnFlood };
 } // namespace Option
 
 using StoredValue = std::variant<bool, int, QString>;

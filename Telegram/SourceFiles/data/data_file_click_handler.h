@@ -149,6 +149,15 @@ private:
 
 };
 
+class DocumentBotDownloadClickHandler : public DocumentClickHandler {
+public:
+	using DocumentClickHandler::DocumentClickHandler;
+
+protected:
+	void onClickImpl() const override;
+
+};
+
 class DocumentCancelClickHandler : public DocumentClickHandler {
 public:
 	DocumentCancelClickHandler(

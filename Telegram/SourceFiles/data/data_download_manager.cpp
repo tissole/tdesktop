@@ -1850,7 +1850,9 @@ void DownloadManager::addLoadingExternal(
 		DownloadObject object,
 		const QString &path,
 		int64 total,
-		Fn<void()> cancel) {
+		Fn<void()> cancel,
+		uint64 batchId,
+		Fn<void(bool)> pause) {
 	Expects(object.item != nullptr);
 	Expects(object.document != nullptr);
 	Expects(cancel != nullptr);
@@ -1858,12 +1860,22 @@ void DownloadManager::addLoadingExternal(
 	const auto item = object.item;
 	auto &data = sessionData(item);
 
+	const auto active = ranges::any_of(data.downloading, [](const DownloadingId &entry) {
+		return !entry.done;
+	});
+	if (!active) {
+		++data.jobId;
+	}
+	_jobCounterChanged.fire({});
 	data.downloading.push_back({
 		.object = object,
 		.started = computeNextStartDate(),
 		.path = path,
 		.externalCancel = std::move(cancel),
+		.externalPause = std::move(pause),
 		.total = total,
+		.jobIndex = data.jobId,
+		.batchId = batchId,
 	});
 	_loading.emplace(item);
 	_loadingProgress = DownloadProgress{
@@ -1921,7 +1933,79 @@ auto DownloadManager::loadingExternalState(
 		.ready = i->ready,
 		.total = i->total,
 		.done = i->done,
+		.paused = i->paused,
 	};
+}
+
+auto DownloadManager::loadingExternalState(
+	not_null<DocumentData*> document)
+-> std::optional<ExternalLoadingState> {
+	auto result = std::optional<ExternalLoadingState>();
+	auto entries = 0;
+	auto matches = 0;
+	auto entryDocId = uint64(0);
+	for (const auto &pair : _sessions) {
+		const auto &data = pair.second;
+		for (const auto &entry : data.downloading) {
+			if (entry.externalCancel) {
+				++entries;
+				if (!entryDocId && entry.object.document) {
+					entryDocId = entry.object.document->id;
+				}
+				if (entry.object.document == document.get()
+					&& !entry.done) {
+					++matches;
+					if (!result) {
+						result = ExternalLoadingState{
+							.ready = entry.ready,
+							.total = entry.total,
+							.done = entry.done,
+							.paused = entry.paused,
+						};
+					}
+				}
+			}
+		}
+	}
+	static auto lastLog = crl::time(0);
+	const auto now = crl::now();
+	if (now - lastLog > 1000) {
+		lastLog = now;
+		LOG(("BOTDL extStateForDoc doc=%1 entries=%2 matches=%3 found=%4 entryDoc=%5 ready=%6").arg(document->id).arg(entries).arg(matches).arg(int(result.has_value())).arg(entryDocId).arg(result ? result->ready : int64(-1)));
+	}
+	return result;
+}
+
+bool DownloadManager::cancelExternalWithConfirmation(
+	not_null<DocumentData*> document) {
+	for (const auto &pair : _sessions) {
+		const auto &data = pair.second;
+		for (const auto &entry : data.downloading) {
+			if (entry.object.document == document.get()
+				&& entry.externalCancel
+				&& !entry.done) {
+				cancelWithConfirmation(
+					not_null<const HistoryItem*>{ entry.object.item.get() });
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void DownloadManager::setLoadingExternalPaused(
+		not_null<const HistoryItem*> item,
+		bool paused) {
+	const auto [data, i] = lookupExternal(item);
+	if (data && !i->done && i->paused != paused) {
+		const auto batchId = i->batchId;
+		i->paused = paused;
+		if (i->externalPause) {
+			i->externalPause(paused);
+		}
+		refreshDlBatchPaused(batchId);
+		_loadingListChanges.fire({});
+	}
 }
 
 void DownloadManager::cancelLoadingExternal(
@@ -1957,7 +2041,7 @@ void DownloadManager::finishLoadingExternal(
 		}
 		item->history()->owner().requestItemRepaint(item);
 	}
-	addLoaded(object, path, started);
+	addLoaded(object, path, started, i->batchId);
 }
 
 void DownloadManager::removeLoadingExternal(
@@ -2289,6 +2373,11 @@ void DownloadManager::addLoaded(
 	});
 	_loaded.emplace(item);
 	_loadedAdded.fire(&data.downloaded.back());
+	if (const auto document = object.document) {
+		if (document->filepath().isEmpty()) {
+			document->setLocation(Core::FileLocation(QFileInfo(path)));
+		}
+	}
 	Info::Downloads::SetLastActivityTab(Info::Downloads::Tab::Downloads);
 
 	if (!dedupOff && !dedupHash.isEmpty() && docId && dedupDb.isOpen()) {
@@ -2601,9 +2690,6 @@ void DownloadManager::finishFilesDelete(DeleteFilesDescriptor &&descriptor) {
 			const DocumentDescriptor &info) {
 		if (const auto session = SessionByUniqueId(info.sessionUniqueId)) {
 			PruneEmptyDownloadFolders(session, path, info.stopRoot);
-			QTimer::singleShot(6000, crl::guard(session, [=] {
-				PruneEmptyDownloadFolders(session, path, info.stopRoot);
-			}));
 			if (const auto id = info.documentId; id && !info.isPhoto) {
 				[[maybe_unused]] const auto location
 					= session->data().document(id)->location(true);
@@ -2762,11 +2848,6 @@ void DownloadManager::retryPendingDlDeletes() {
 						file.stopRoot);
 				};
 				prune();
-				QTimer::singleShot(6000, [=] {
-					if (*alive) {
-						prune();
-					}
-				});
 			});
 		}
 	};
@@ -3404,10 +3485,25 @@ void DownloadManager::cancel(not_null<const HistoryItem*> item) {
 	cancel(data, i);
 }
 
+bool DownloadManager::cancelWithConfirmationByDocument(
+	not_null<DocumentData*> document) {
+	for (auto &[session, data] : _sessions) {
+		for (const auto &entry : data.downloading) {
+			if (entry.externalCancel
+				&& entry.object.document == document.get()
+				&& !entry.done) {
+				cancelWithConfirmation(entry.object.item);
+				return true;
+			}
+		}
+	}
+	return false;
+}
 void DownloadManager::cancelWithConfirmation(not_null<const HistoryItem*> item) {
 	auto &data = sessionData(item);
 	const auto i = ranges::find(data.downloading, item, ByItem);
 	const auto tracked = (i != end(data.downloading));
+	const auto isExternal = tracked && i->externalCancel;
 	if (tracked && i->done) {
 		// Nothing to cancel: it already finished. Removing a finished entry
 		// from the list is not "cancel a download" and doesn't need this
@@ -3425,6 +3521,7 @@ void DownloadManager::cancelWithConfirmation(not_null<const HistoryItem*> item) 
 	}
 	const auto weak = base::make_weak(&item->history()->session());
 	const auto id = item->fullId();
+	const HistoryItem *externalItem = isExternal ? item.get() : nullptr;
 	auto box = Box([=](not_null<Ui::GenericBox*> box) {
 		box->addRow(object_ptr<Ui::FlatLabel>(
 			box.get(),
@@ -3434,7 +3531,9 @@ void DownloadManager::cancelWithConfirmation(not_null<const HistoryItem*> item) 
 		box->addButton(tr::lng_box_yes(), [=] {
 			box->closeBox();
 			if (const auto strong = weak.get()) {
-				if (const auto item = strong->data().message(id)) {
+				if (externalItem) {
+					cancelLoadingExternal(not_null<const HistoryItem*>{ externalItem });
+				} else if (const auto item = strong->data().message(id)) {
 					// The document may not be tracked as a download at all
 					// (e.g. it was only ever auto-loaded, never registered
 					// via addLoading()) - cancel() only acts on tracked
@@ -3466,6 +3565,11 @@ void DownloadManager::pauseAll() {
 	auto changed = false;
 	for (auto &[session, data] : _sessions) {
 		for (auto &entry : data.downloading) {
+			if (entry.externalCancel && !entry.done && !entry.paused) {
+				setLoadingExternalPaused(entry.object.item, true);
+				changed = true;
+				continue;
+			}
 			const auto document = entry.object.document;
 			if (document
 				&& document->loading()
@@ -3491,6 +3595,11 @@ void DownloadManager::pauseAll(not_null<Main::Session*> session) {
 	}
 	auto changed = false;
 	for (auto &entry : i->second.downloading) {
+		if (entry.externalCancel && !entry.done && !entry.paused) {
+			setLoadingExternalPaused(entry.object.item, true);
+			changed = true;
+			continue;
+		}
 		const auto document = entry.object.document;
 		if (document
 			&& document->loading()
@@ -3512,6 +3621,11 @@ void DownloadManager::resumeAll() {
 	auto changed = false;
 	for (auto &[session, data] : _sessions) {
 		for (auto &entry : data.downloading) {
+			if (entry.externalCancel && entry.paused && !entry.done) {
+				setLoadingExternalPaused(entry.object.item, false);
+				changed = true;
+				continue;
+			}
 			const auto document = entry.object.document;
 			if (document && document->downloadPaused()) {
 				document->resume();
@@ -3653,6 +3767,18 @@ not_null<HistoryItem*> DownloadManager::generateFakeItem(
 	return generateItem(nullptr, document, nullptr);
 }
 
+FullMsgId DownloadManager::externalSourceId(
+	not_null<const HistoryItem*> item) const {
+	const auto i = _generatedSource.find(item.get());
+	return (i != end(_generatedSource)) ? i->second : FullMsgId();
+}
+not_null<HistoryItem*> DownloadManager::generateExternalItem(
+		not_null<DocumentData*> document,
+		not_null<HistoryItem*> source) {
+	_generatedDocuments.emplace(document);
+	return generateItem(source.get(), document, nullptr);
+}
+
 not_null<HistoryItem*> DownloadManager::generateItem(
 		HistoryItem *previousItem,
 		DocumentData *document,
@@ -3679,6 +3805,9 @@ not_null<HistoryItem*> DownloadManager::generateItem(
 	};
 	const auto result = document ? make(document) : make(photo);
 	_generated.emplace(result);
+	if (previousItem) {
+		_generatedSource[result.get()] = previousItem->fullId();
+	}
 	return result;
 }
 
@@ -4085,6 +4214,38 @@ int DownloadManager::jobId(not_null<Main::Session*> session) const {
 	return (i == end(_sessions)) ? 0 : i->second.jobId;
 }
 
+QString DownloadManager::downloadedPathForDocument(
+	not_null<DocumentData*> document) const {
+	for (const auto &[sessionPtr, data] : _sessions) {
+		for (const auto &entry : data.downloaded) {
+			if (entry.object->document == document) {
+				return entry.path;
+			}
+		}
+	}
+	return QString();
+}
+bool DownloadManager::isDownloadedByItem(
+	not_null<const HistoryItem*> item) const {
+	const auto media = item->media();
+	const auto document = media ? media->document() : nullptr;
+	if (document) {
+		if (!document->filepath().isEmpty()
+			&& QFileInfo(document->filepath()).exists()) {
+			return true;
+		}
+		for (const auto &[sessionPtr, data] : _sessions) {
+			for (const auto &entry : data.downloaded) {
+				if (entry.object->document == document
+				&& !entry.path.isEmpty()
+				&& QFileInfo(entry.path).exists()) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
 bool DownloadManager::isDone(not_null<const HistoryItem*> item) const {
 	return _loaded.contains(item) || _loadingDone.contains(item);
 }
@@ -4100,7 +4261,27 @@ int DownloadManager::dlResumeCount() const {
 	}
 	auto count = 0;
 	for (const auto &record : db.loadAllDlResume()) {
-		if (!record.path.isEmpty() && !IsDlResumeComplete(record)) {
+		if (record.path.isEmpty() || IsDlResumeComplete(record)) {
+			continue;
+		}
+		auto loading = false;
+		for (const auto &[session, data] : _sessions) {
+			for (const auto &entry : data.downloading) {
+				const auto item = entry.object.item;
+				if (item->history()->session().uniqueId()
+					== record.sessionId
+					&& item->history()->peer->id.value
+						== qint64(record.peerId)
+					&& item->id.bare == record.msgId) {
+					loading = true;
+					break;
+				}
+			}
+			if (loading) {
+				break;
+			}
+		}
+		if (!loading) {
 			++count;
 		}
 	}
@@ -5247,6 +5428,8 @@ rpl::producer<Ui::DownloadBarContent> MakeDownloadBarContent() {
 				content.dlSkipped = batchSkipped;
 			}
 			content.keepVisible = manager.hasHeldDlBatches();
+			content.downloadPaused = manager.anyPaused()
+				&& !manager.anyResumable();
 			content.efCount = state->efTotal;
 			content.efDone = state->efDone;
 			content.efSkipped = state->efSkipped;
@@ -5590,6 +5773,8 @@ rpl::producer<Ui::DownloadBarContent> MakeUploadBarContent() {
 			content.uploadTotal = totalSize;
 			content.uploadPaused = Core::App().uploaderAnyPaused()
 				&& !Core::App().uploaderAnyActive();
+			content.downloadPaused = Core::App().downloadManager().anyPaused()
+				&& !Core::App().downloadManager().anyResumable();
 			if (ulBatchTotal > 0) {
 				content.uploadCount = ulBatchTotal;
 				content.uploadDone = ulBatchDone;

@@ -94,6 +94,8 @@ public:
 	bool isUploadItem(not_null<const HistoryItem*> item) const;
 	bool isEnhancedForward(not_null<const HistoryItem*> item) const;
 	bool isDownloading(not_null<const HistoryItem*> item) const;
+	[[nodiscard]] HistoryItem *realItemFor(
+		not_null<const HistoryItem*> item) const;
 	bool isDownloaded(not_null<const HistoryItem*> item) const;
 	// Restored rows can be local placeholders that MessageByGlobalId can't
 	// resolve; the tab still lists them, so selection actions look them up
@@ -122,6 +124,8 @@ public:
 	[[nodiscard]] uint64 downloadAggregateBatchId(
 		not_null<const HistoryItem*> item) const;
 	[[nodiscard]] bool isDownloadAggregateFinished(
+		not_null<const HistoryItem*> item) const;
+	[[nodiscard]] bool isSingleDownloadAggregate(
 		not_null<const HistoryItem*> item) const;
 	void clearDownloadRun(uint64 batchId);
 	bool isUploadAggregate(not_null<const HistoryItem*> item) const;

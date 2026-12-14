@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "mainwindow.h"
 #include "main/main_session.h"
+#include "main/main_domain.h"
 #include "main/main_session_settings.h"
 #include "media/audio/media_audio.h"
 #include "media/clip/media_clip_reader.h"
@@ -36,6 +37,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_reply.h"
 #include "history/view/history_view_transcribe_button.h"
 #include "history/view/media/history_view_document.h" // TTLVoiceStops
+#include "data/data_download_manager.h"
+#include "bot_use/bot_use_manager.h"
 #include "history/view/media/history_view_ephemeral_plate.h"
 #include "history/view/media/history_view_media_common.h"
 #include "history/view/media/history_view_media_spoiler.h"
@@ -72,6 +75,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtWidgets/QApplication>
 
 namespace HistoryView {
+
+namespace {
+
+[[nodiscard]] auto ExternalLoading(not_null<DocumentData*> document)
+-> std::optional<Data::DownloadManager::ExternalLoadingState> {
+	return Core::App().downloadManager().loadingExternalState(document);
+}
+
+} // namespace
+
 namespace {
 
 constexpr auto kMaxGifForwardedBarLines = 4;
@@ -274,6 +287,7 @@ Gif::Gif(
 	ensureTranscribeButton();
 
 	_purchasedPriceTag = hasPurchasedTag();
+	_botDownloadl = std::make_shared<DocumentBotDownloadClickHandler>(_data, realParent->fullId());
 }
 
 Gif::~Gif() {
@@ -638,8 +652,10 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 	ensureDataMediaCreated();
 	const auto item = _parent->data();
 	const auto loaded = dataLoaded();
+	const auto botActive = ExternalLoading(_data).has_value() && !_data->loading() && !_data->uploading();
 	const auto displayLoading = _data->displayLoading()
-		|| (item->isSending() && !dataFinished());
+		|| (item->isSending() && !dataFinished())
+		|| ExternalLoading(_data).has_value();
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
 	const auto cornerDownload = downloadInCorner();
@@ -724,7 +740,7 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 		&& (!streamedForWaiting
 			|| item->isSending()
 			|| _data->uploading()
-			|| (cornerDownload && _data->loading()))) {
+			|| (cornerDownload && _data->loading()) || ExternalLoading(_data))) {
 		ensureAnimation();
 		if (!_animation->radial.animating()) {
 			_animation->radial.start(dataProgress());
@@ -838,7 +854,8 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 		&& (radial
 			|| (!streamingMode
 				&& ((!loaded && !_data->loading()) || !autoplay))
-			|| ttlCovered);
+			|| ttlCovered)
+		&& !(botActive && currentAction(true) == Action::Download);
 	if (paintInCenter) {
 		const auto radialRevealed = 1.;
 		const auto opacity = (item->isSending() || _data->uploading())
@@ -992,14 +1009,12 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 
 					p.save();
 					p.setOpacity(0.95);
-					Ui::FillRoundRect(
-						p,
-						bubbleX,
-						bubbleY,
-						bubbleW,
-						bubbleH,
-						sti->msgDateImgBg,
-						sti->msgDateImgBgCorners);
+					p.setPen(Qt::NoPen);
+					p.setBrush(QColor(0, 0, 0, 190));
+					{
+						PainterHighQualityEnabler hq(p);
+						p.drawRoundedRect(QRectF(bubbleX, bubbleY, bubbleW, bubbleH), bubbleH / 2., bubbleH / 2.);
+					}
 					p.restore();
 
 					p.setPen(st->msgDateImgFg());
@@ -1201,14 +1216,23 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 			// Draw Bubble Background
 			p.save();
 			p.setOpacity(0.95);
-			Ui::FillRoundRect(
-				p,
-				bubbleX,
-				bubbleY,
-				totalW,
-				totalH,
-				(unwrapped ? sti->msgServiceBg : sti->msgDateImgBg),
-				(unwrapped ? sti->msgServiceBgCornersSmall : sti->msgDateImgBgCorners));
+			if (!unwrapped) {
+				p.setPen(Qt::NoPen);
+				p.setBrush(QColor(0, 0, 0, 190));
+				{
+					PainterHighQualityEnabler hq(p);
+					p.drawRoundedRect(QRectF(bubbleX, bubbleY, totalW, totalH), totalH / 2., totalH / 2.);
+				}
+			} else {
+				Ui::FillRoundRect(
+					p,
+					bubbleX,
+					bubbleY,
+					totalW,
+					totalH,
+					(unwrapped ? sti->msgServiceBg : sti->msgDateImgBg),
+					(unwrapped ? sti->msgServiceBgCornersSmall : sti->msgDateImgBgCorners));
+			}
 			p.restore();
 
 			// Draw Content
@@ -1314,12 +1338,18 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 		const auto bubbleH = textHeight + 2 * vPadding;
 
 		// Position: Top-Right
-		const auto bubbleX = width() - bubbleW - st::msgDateImgDelta;
+		auto bubbleX = width() - bubbleW - st::msgDateImgDelta - (showBotButton() ? 31 + st::msgDateImgDelta : 0);
+		bubbleX = std::max(bubbleX, st::msgDateImgDelta + st::msgDateImgPadding.y() + 31 + st::msgDateImgDelta);
 		const auto bubbleY = st::msgDateImgDelta;
 
 		p.save();
 		p.setOpacity(0.95);
-		Ui::FillRoundRect(p, bubbleX, bubbleY, bubbleW, bubbleH, sti->msgDateImgBg, sti->msgDateImgBgCorners);
+		p.setPen(Qt::NoPen);
+		p.setBrush(QColor(0, 0, 0, 190));
+		{
+			PainterHighQualityEnabler hq(p);
+			p.drawRoundedRect(QRectF(bubbleX, bubbleY, bubbleW, bubbleH), bubbleH / 2., bubbleH / 2.);
+		}
 		p.restore();
 
 		p.setPen(st->msgDateImgFg());
@@ -1344,6 +1374,30 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 			p.setFont(font->bold());
 		}
 		p.drawText(currentLeft, textBaseY, dateText + msgIdText);
+	}
+	if (showBotButton() && !inWebPage) {
+		const auto botSize = 31;
+		const auto botRect = style::rtlrect(width() - st::msgDateImgDelta - botSize, st::msgDateImgDelta, botSize, botSize, width());
+		const auto sti = context.imageStyle();
+		p.setPen(Qt::NoPen);
+		p.setBrush(sti->msgDateImgBg);
+		{
+			PainterHighQualityEnabler hq(p);
+			p.drawEllipse(botRect);
+		}
+		{
+			p.save();
+			const auto ratio = float64(botSize) / st::historyVideoDownloadSize;
+			p.translate(botRect.center());
+			p.scale(ratio, ratio);
+			(botActive ? sti->historyVideoCancel : sti->historyVideoDownload).paintInCenter(p, QRect(-st::historyVideoDownloadSize / 2, -st::historyVideoDownloadSize / 2, st::historyVideoDownloadSize, st::historyVideoDownloadSize));
+			p.restore();
+		}
+		if (botActive && _animation && radial) {
+			const auto radialLine = int(st::historyVideoRadialLine * (float64(botSize) / st::historyVideoDownloadSize));
+			const auto rinner = botRect.marginsRemoved(QMargins(radialLine, radialLine, radialLine, radialLine));
+			_animation->radial.draw(p, rinner, radialLine, sti->historyFileThumbRadialFg);
+		}
 	}
 }
 
@@ -1595,6 +1649,9 @@ void Gif::drawCornerStatus(
 	if (!downloadInCorner() || dataLoaded()) {
 		return;
 	}
+	if (ExternalLoading(_data) && !_data->loading() && !_data->uploading()) {
+		return;
+	}
 
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
@@ -1607,7 +1664,7 @@ void Gif::drawCornerStatus(
 	const auto statusY = position.y() + st::msgDateImgDelta + padding.y();
 	
 	// Create a square rect for the button
-	const auto buttonSize = 31; // 70% of 44px
+	const auto buttonSize = _smallGroupPart ? st::historyAudioDownloadSize : 31;
 	const auto inner = QRect(statusX, statusY, buttonSize, buttonSize);
 
 	// Draw Circular Background (Semi-transparent black)
@@ -1648,10 +1705,13 @@ TextState Gif::cornerStatusTextState(
 	if (!needCornerStatusDisplay() || !downloadInCorner() || dataLoaded()) {
 		return result;
 	}
+	if (ExternalLoading(_data) && !_data->loading() && !_data->uploading()) {
+		return result;
+	}
 	const auto padding = st::msgDateImgPadding;
 	const auto statusX = position.x() + st::msgDateImgDelta + padding.y();
 	const auto statusY = position.y() + st::msgDateImgDelta + padding.y();
-	const auto buttonSize = 31;
+	const auto buttonSize = _smallGroupPart ? st::historyAudioDownloadSize : 31;
 	const auto inner = QRect(statusX, statusY, buttonSize, buttonSize);
 	if (inner.contains(point)) {
 		result.link = _data->loading() ? _cancell : _savel;
@@ -1739,9 +1799,18 @@ TextState Gif::textState(QPoint point, StateRequest request) const {
 		const auto bubbleH = textHeight + 2 * vPadding;
 
 		// Position: Top-Right
-		const auto bubbleX = width() - bubbleW - st::msgDateImgDelta;
+		auto bubbleX = width() - bubbleW - st::msgDateImgDelta - (showBotButton() ? 31 + st::msgDateImgDelta : 0);
+		bubbleX = std::max(bubbleX, st::msgDateImgDelta + st::msgDateImgPadding.y() + 31 + st::msgDateImgDelta);
 		const auto bubbleY = st::msgDateImgDelta;
 		const QRect bubbleRect(bubbleX, bubbleY, bubbleW, bubbleH);
+		if (showBotButton()) {
+			const auto botSize = 31;
+			const auto botRect = style::rtlrect(width() - st::msgDateImgDelta - botSize, st::msgDateImgDelta, botSize, botSize, width());
+			if (botRect.contains(point)) {
+				result.link = _botDownloadl;
+				return result;
+			}
+		}
 
 		// Hit Testing
 		if (bubbleRect.contains(point)) {
@@ -2258,11 +2327,13 @@ void Gif::drawGrouped(
 	const auto mediaEditor = (_parent->context() == Context::MediaEditor);
 	const auto loaded = dataLoaded();
 	const auto displayLoading = _data->displayLoading()
-		|| ((item->isSending() || item->hasFailed()) && !dataFinished());
+		|| ((item->isSending() || item->hasFailed()) && !dataFinished())
+		|| ExternalLoading(_data).has_value();
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
 	_smallGroupPart = !fullFeaturedGrouped(sides);
 	const auto cornerDownload = downloadInCorner();
+	const auto botActive = ExternalLoading(_data).has_value() && !_data->loading() && !_data->uploading();
 
 	const auto revealed = mediaEditor ? 1. : revealedProgress();
 	const auto fullHiddenBySpoiler = (revealed == 0.);
@@ -2299,7 +2370,7 @@ void Gif::drawGrouped(
 		&& (!streamedForWaiting
 			|| item->isSending()
 			|| _data->uploading()
-			|| (cornerDownload && _data->loading()))) {
+			|| (cornerDownload && _data->loading()) || ExternalLoading(_data))) {
 		ensureAnimation();
 		if (!_animation->radial.animating()) {
 			_animation->radial.start(dataProgress());
@@ -2383,7 +2454,9 @@ void Gif::drawGrouped(
 		&& (radial
 			|| (!streamingMode
 				&& ((!loaded && !_data->loading()) || !autoplay))
-			|| forceShowForVideo);
+			|| forceShowForVideo)
+			&& !(botActive && currentAction(!_smallGroupPart) == Action::Download)
+			&& !(cornerDownload && !_data->uploading() && currentAction(!_smallGroupPart) == Action::Cancel);
 	if (paintInCenter) {
 		const auto radialRevealed = 1.;
 		const auto opacity = (item->isSending() || _data->uploading())
@@ -2394,7 +2467,7 @@ void Gif::drawGrouped(
 			? _animation->radial.opacity()
 			: 1.;
 		const auto radialOpacity = opacity * radialRevealed;
-		const auto radialSize = st::historyGroupRadialSize;
+		const auto radialSize = _threeInRow ? st::historyGroupRadialSize * 2 / 3 : st::historyGroupRadialSize;
 		const auto inner = QRect(
 			geometry.x() + (geometry.width() - radialSize) / 2,
 			geometry.y() + (geometry.height() - radialSize) / 2,
@@ -2481,14 +2554,12 @@ TextState Gif::getStateGrouped(
 		return {};
 	}
 	const auto fullFeatured = fullFeaturedGrouped(sides);
-	if (fullFeatured) {
-		const auto state = cornerStatusTextState(
-			point,
-			request,
-			geometry.topLeft());
-		if (state.link) {
-			return state;
-		}
+	const auto state = cornerStatusTextState(
+		point,
+		request,
+		geometry.topLeft());
+	if (state.link) {
+		return state;
 	}
 	ensureDataMediaCreated();
 
@@ -2509,7 +2580,7 @@ Gif::Action Gif::currentAction(bool fullFeatured) const {
 	} else if (state && !uploadDone) {
 		return Action::Cancel;
 	}
-	const auto cornerDownload = fullFeatured && downloadInCorner();
+	const auto cornerDownload = downloadInCorner();
 	if ((dataLoaded() || _dataMedia->canBePlayed())
 		&& (!_data->displayLoading() || cornerDownload)) {
 		return Action::Open;
@@ -3202,7 +3273,58 @@ void Gif::checkAnimation() {
 	}
 }
 
+bool Gif::showBotButton() const {
+	if (!_data->isVideoFile()
+		|| _data->isVideoMessage()
+		|| _parent->context() == Context::MediaEditor
+		|| _data->loading()
+		|| _data->uploading()
+		|| _data->isNull()
+		|| dataLoaded()) {
+		return false;
+	}
+	return _realParent->history()->session().domain().botUse().hasUsableBot();
+}
+
+bool Gif::botDownloadActive() const {
+	return ExternalLoading(_data).has_value();
+}
+
+ClickHandlerPtr Gif::botDownloadLink() const {
+	return _botDownloadl;
+}
+
+bool Gif::dataPaused() const {
+	if (const auto external = ExternalLoading(_data)) {
+		return external->paused;
+	}
+	return _data->downloadPaused() || File::dataPaused();
+}
+
+bool Gif::toggleSelectionByHandlerClick(const ClickHandlerPtr &p) const {
+	return p == _botDownloadl || File::toggleSelectionByHandlerClick(p);
+}
+
+bool Gif::dragItemByHandler(const ClickHandlerPtr &p) const {
+	return p == _botDownloadl || File::dragItemByHandler(p);
+}
+
+void Gif::refreshParentId(not_null<HistoryItem*> realParent) {
+	File::refreshParentId(realParent);
+	if (_botDownloadl) {
+		_botDownloadl->setMessageId(realParent->fullId());
+	}
+}
+
 float64 Gif::dataProgress() const {
+	if (const auto external = ExternalLoading(_data)) {
+		return (external->total > 0)
+			? std::clamp(
+				external->ready / float64(external->total),
+				0.,
+				1.)
+			: 0.;
+	}
 	ensureDataMediaCreated();
 	return (_data->uploading() || !_parent->data()->hasFailed())
 		? _dataMedia->progress()
@@ -3210,11 +3332,14 @@ float64 Gif::dataProgress() const {
 }
 
 bool Gif::dataFinished() const {
-	return !_data->loading()
+	return !ExternalLoading(_data) && !_data->loading()
 		&& (!_data->uploading() || _data->waitingForAlbum());
 }
 
 bool Gif::dataLoaded() const {
+	if (ExternalLoading(_data)) {
+		return false;
+	}
 	ensureDataMediaCreated();
 	return !_parent->data()->isSending()
 		&& !_parent->data()->hasFailed()

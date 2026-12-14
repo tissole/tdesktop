@@ -217,6 +217,25 @@ inline void SetDownloadSpeedBoost(int boost, bool applyRuntime = false) {
 	}
 }
 
+inline int NetDownloadLearnedRateBytes() {
+	return GetEnhancedInt("net_download_learned_rate");
+}
+
+inline void SetNetDownloadLearnedRate(int bytesPerSec) {
+	SetEnhancedValue("net_download_learned_rate", bytesPerSec);
+}
+
+inline int NetDownloadDcLearnedRateBytes(int dcId) {
+	return GetEnhancedInt(
+		QStringLiteral("net_download_dc_") + QString::number(dcId));
+}
+
+inline void SetNetDownloadDcLearnedRate(int dcId, int bytesPerSec) {
+	SetEnhancedValue(
+		QStringLiteral("net_download_dc_") + QString::number(dcId),
+		bytesPerSec);
+}
+
 inline bool blockExist(int64 id) {
 	if (cBlockList().contains(id)) {
 		return true;

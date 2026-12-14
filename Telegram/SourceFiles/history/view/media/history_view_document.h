@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 struct HistoryDocumentNamed;
 struct HistoryDocumentThumbed;
+class DocumentBotDownloadClickHandler;
 
 namespace Data {
 class DocumentMedia;
@@ -36,6 +37,8 @@ public:
 	~Document();
 
 	bool hideMessageText() const override;
+	[[nodiscard]] bool toggleSelectionByHandlerClick(const ClickHandlerPtr &p) const override;
+	[[nodiscard]] bool dragItemByHandler(const ClickHandlerPtr &p) const override;
 
 	void draw(Painter &p, const PaintContext &context) const override;
 	TextState textState(QPoint point, StateRequest request) const override;
@@ -57,6 +60,13 @@ public:
 
 	DocumentData *getDocument() const override {
 		return _data;
+	}
+	[[nodiscard]] bool showBotButton() const;
+	[[nodiscard]] bool botDownloadActive() const;
+	[[nodiscard]] QRect botButtonRect(int width, int statustop) const;
+	[[nodiscard]] ClickHandlerPtr botDownloadLink() const;
+	[[nodiscard]] Ui::PausableRadialAnimation *botRadialAnimation() const {
+		return _animation ? &_animation->radial : nullptr;
 	}
 
 	void hideSpoilers() override;
@@ -101,6 +111,7 @@ public:
 
 protected:
 	float64 dataProgress() const override;
+	[[nodiscard]] bool dataPaused() const override;
 	bool dataFinished() const override;
 	bool dataLoaded() const override;
 
@@ -140,8 +151,9 @@ private:
 		int size,
 		Ui::BubbleRounding rounding) const;
 
-	void setStatusSize(int64 newSize, TimeId realDuration = 0) const;
+
 	bool updateStatusText() const; // returns showPause
+	void setStatusSize(int64 newSize, TimeId realDuration = 0) const;
 	[[nodiscard]] int thumbedLinkMaxWidth() const;
 
 	[[nodiscard]] bool downloadInCorner() const;
@@ -164,6 +176,7 @@ private:
 		bool includeTopMinus) const;
 
 	not_null<DocumentData*> _data;
+	std::shared_ptr<DocumentBotDownloadClickHandler> _botDownloadl;
 	mutable std::shared_ptr<Data::DocumentMedia> _dataMedia;
 	mutable QImage _iconCache;
 	mutable QImage _cornerDownloadCache;

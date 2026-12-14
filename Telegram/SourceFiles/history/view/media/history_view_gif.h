@@ -17,6 +17,7 @@ struct HistoryMessageForwarded;
 class Painter;
 class PhotoData;
 class VoiceSeekClickHandler;
+class DocumentBotDownloadClickHandler;
 
 namespace Data {
 class DocumentMedia;
@@ -78,8 +79,18 @@ public:
 	DocumentData *getDocument() const override {
 		return _data;
 	}
+	[[nodiscard]] bool showBotButton() const;
+	[[nodiscard]] bool botDownloadActive() const;
+	[[nodiscard]] ClickHandlerPtr botDownloadLink() const;
+	[[nodiscard]] Ui::PausableRadialAnimation *botRadialAnimation() const {
+		return _animation ? &_animation->radial : nullptr;
+	}
+	[[nodiscard]] bool toggleSelectionByHandlerClick(const ClickHandlerPtr &p) const override;
+	[[nodiscard]] bool dragItemByHandler(const ClickHandlerPtr &p) const override;
+	void refreshParentId(not_null<HistoryItem*> realParent) override;
 
 	bool fullFeaturedGrouped(RectParts sides) const;
+	void setThreeInRow(bool value) { _threeInRow = value; }
 	QSize sizeForGroupingOptimal(int maxWidth, bool last) const override;
 	QSize sizeForGrouping(int width) const override;
 	void drawGrouped(
@@ -157,6 +168,7 @@ private:
 		QSize current) const;
 
 	float64 dataProgress() const override;
+	[[nodiscard]] bool dataPaused() const override;
 	bool dataFinished() const override;
 	bool dataLoaded() const override;
 
@@ -280,6 +292,7 @@ private:
 	mutable QImage _roundingMask;
 	mutable crl::time _videoPosition = 0;
 	std::shared_ptr<VoiceSeekClickHandler> _seekl;
+	std::shared_ptr<DocumentBotDownloadClickHandler> _botDownloadl;
 	std::unique_ptr<VideoMessageSeek> _roundSeek;
 	crl::time _seekPreviewTime = 0;
 	QPoint _seekPressPoint;
@@ -294,6 +307,7 @@ private:
 	mutable bool _purchasedPriceTag : 1 = false;
 	mutable bool _seeking : 1 = false;
 	mutable bool _smallGroupPart : 1 = false;
+	mutable bool _threeInRow : 1 = false;
 	bool _inlineOverCap : 1 = false;
 	const bool _sensitiveSpoiler : 1 = false;
 	const bool _ttlCover : 1 = false;

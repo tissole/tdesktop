@@ -14,6 +14,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/ui_integration.h" // TextContext
 #include "data/data_document.h"
+#include "data/data_download_manager.h"
+#include "main/main_domain.h"
+#include "bot_use/bot_use_manager.h"
 #include "data/data_document_resolver.h"
 #include "data/data_session.h"
 #include "data/data_web_page.h"
@@ -371,6 +374,11 @@ RadialProgressItem::~RadialProgressItem() = default;
 bool RadialProgressItem::dataPaused() const {
 	if (dataFinished()) {
 		return false;
+	}
+	if (const auto document = getDocument()) {
+		if (document->downloadPaused() || document->uploadPaused()) {
+			return true;
+		}
 	}
 	const auto item = parent();
 	return item->history()->session().uploader().isUploadPaused(item->fullId());
@@ -1020,7 +1028,16 @@ void Video::paint(
 				: (icon.width() + 2 * padding.x());
 			const auto statusH = st::normalFont->height + 2 * padding.y();
 			p.setOpacity(1. - radialOpacity);
-			Ui::FillRoundRect(p, statusX - padding.x(), statusY - padding.y(), statusW, statusH, selected ? st::msgDateImgBgSelected : st::msgDateImgBg, selected ? Ui::OverviewVideoSelectedCorners : Ui::OverviewVideoCorners);
+			if (!selected) {
+				p.setPen(Qt::NoPen);
+				p.setBrush(QColor(0, 0, 0, 190));
+				{
+					PainterHighQualityEnabler hq(p);
+					p.drawRoundedRect(QRectF(statusX - padding.x(), statusY - padding.y(), statusW, statusH), statusH / 2., statusH / 2.);
+				}
+			} else {
+				Ui::FillRoundRect(p, statusX - padding.x(), statusY - padding.y(), statusW, statusH, selected ? st::msgDateImgBgSelected : st::msgDateImgBg, selected ? Ui::OverviewVideoSelectedCorners : Ui::OverviewVideoCorners);
+			}
 			p.setFont(st::normalFont);
 			p.setPen(st::msgDateImgFg);
 			icon.paint(p, statusX, statusY + (st::normalFont->height - icon.height()) / 2, _width);
@@ -1576,6 +1593,7 @@ Document::Document(
 , _st(st)
 , _generic(::Layout::DocumentGenericPreview::Create(_data))
 , _externalLoading(std::move(fields.externalLoading))
+, _externalPause(std::move(fields.externalPause))
 , _forceFileLayout(fields.forceFileLayout)
 , _forceCancel(fields.forceCancel)
 , _forceCancelCheck(fields.forceCancelCheck)
@@ -1601,10 +1619,21 @@ Document::Document(
 	AddComponents(Info::Bit());
 
 	setDocumentLinks(_data);
+	_botDownloadl = std::make_shared<DocumentBotDownloadClickHandler>(
+		_data,
+		parent->fullId());
 	if (auto cancel = std::move(fields.externalCancel)) {
 		_cancell = std::make_shared<LambdaClickHandler>(crl::guard(
 			this,
 			[cancel = std::move(cancel)] { cancel(); }));
+	}
+	if (_externalPause) {
+		_pausel = std::make_shared<LambdaClickHandler>(crl::guard(
+			this,
+			[this] {
+				const auto state = externalLoading();
+				_externalPause(state ? !state->paused : true);
+			}));
 	}
 	if (auto override = std::move(fields.cancellOverride)) {
 		_cancell = std::move(override);
@@ -1690,8 +1719,17 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 		_dataMedia->automaticLoad(parent()->fullId(), parent());
 	}
 	const auto loaded = dataLoaded();
+	const auto botState = Core::App().downloadManager().loadingExternalState(_data);
+	const auto botActive = botState.has_value() && !botState->done;
+	const auto hideUserDownload = botActive && !externalLoading().has_value();
 	const auto displayLoading = externalLoading().has_value()
-		|| _data->displayLoading();
+		|| _data->displayLoading()
+		|| botActive;
+		const auto showBotArrow = !loaded
+			&& !Core::App().downloadManager().isDownloadedByItem(parent())
+			&& !_data->loading()
+			&& !_data->uploading()
+			&& parent()->history()->session().domain().botUse().hasUsableBot();
 
 	if (displayLoading) {
 		ensureRadial();
@@ -1774,15 +1812,19 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 				}
 				return &(selected ? _st.songDownloadSelected : _st.songDownload);
 			}();
-			icon->paintInCenter(p, inner);
+			if (!hideUserDownload || loaded || _dataMedia->canBePlayed() || showPause) {
+				icon->paintInCenter(p, inner);
+			}
 
-			if (radial && !cornerDownload) {
+			if (radial && !cornerDownload && !hideUserDownload) {
 				auto rinner = inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine));
 				const auto &bg = selected ? st::historyFileInRadialFgSelected : st::historyFileInRadialFg;
 				_radial->draw(p, rinner, st::msgFileRadialLine, bg);
 			}
 
-			drawCornerDownload(p, selected, context);
+			if (!hideUserDownload) {
+				drawCornerDownload(p, selected, context);
+			}
 		}
 	} else {
 		nameleft = _st.fileThumbSize + _st.filePadding.right();
@@ -1807,7 +1849,7 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 					st::roundRadiusSmall);
 			}
 
-			if (radial || (forceCancelShown() && !loaded) || (!loaded && !activeLoading())) {
+			if (!hideUserDownload && (radial || (forceCancelShown() && !loaded) || (!loaded && !activeLoading()))) {
 				QRect inner(rthumb.x() + (rthumb.width() - _st.songThumbSize) / 2, rthumb.y() + (rthumb.height() - _st.songThumbSize) / 2, _st.songThumbSize, _st.songThumbSize);
 				if (clip.intersects(inner)) {
 					auto radialOpacity = (radial && loaded && !_data->uploading()) ? _radial->opacity() : 1;
@@ -1862,14 +1904,82 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 		const auto status = _statusSuffix.isEmpty()
 			? _status.text()
 			: u"%1 · %2"_q.arg(_status.text(), _statusSuffix);
-		p.drawTextLeft(nameleft, statustop, _width, status);
+		if (botActive) {
+			p.drawTextLeft(nameleft, statustop, _width,
+				Ui::FormatDownloadText(botState->ready, botState->total));
+		} else {
+			p.drawTextLeft(nameleft, statustop, _width, status);
+		}
+		if (isSong && showBotArrow) {
+			const auto botDateText = u" \u2022 "_q + _date;
+			const auto botDateX = nameleft
+				+ st::normalFont->width(status) + st::msgDateSpace;
+			p.setPen((isSong && selected)
+				? st::mediaInFgSelected
+				: st::mediaInFg);
+			if (!botActive) {
+				p.drawTextLeft(botDateX, statustop, _width, botDateText);
+			}
+			const auto arrowSize = st::historyAudioDownloadSize;
+			const auto arrowX = _width - arrowSize - st::msgPadding.right();
+			const auto arrowRect = style::rtlrect(
+				arrowX,
+				statustop,
+				arrowSize,
+				arrowSize,
+				_width);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::msgFileInBg);
+			{
+				PainterHighQualityEnabler hq(p);
+				p.drawEllipse(arrowRect);
+			}
+			if (botActive) {
+				st::historyAudioInCancel.paintInCenter(p, arrowRect);
+				if (_radial && radial) {
+					const auto &bg = selected ? st::historyFileInRadialFgSelected : st::historyFileInRadialFg;
+					const auto rinner = arrowRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+					_radial->draw(p, rinner, st::historyAudioRadialLine, bg);
+				}
+			} else {
+				st::historyAudioInDownload.paintInCenter(p, arrowRect);
+			}
+		}
 	}
 	if (datetop >= 0 && !_hideDate && clip.intersects(style::rtlrect(nameleft, datetop, _datew, st::normalFont->height, _width))) {
 		p.setFont((_msgl && ClickHandler::showAsActive(_msgl))
 			? st::normalFont->underline()
 			: st::normalFont);
 		p.setPen(st::mediaInFg);
-		p.drawTextLeft(nameleft, datetop, _width, _date, _datew);
+		if (!botActive) {
+			p.drawTextLeft(nameleft, datetop, _width, _date, _datew);
+		}
+		if (showBotArrow) {
+			const auto arrowSize = st::historyAudioDownloadSize;
+			const auto arrowX = _width - arrowSize - st::msgPadding.right();
+			const auto arrowRect = style::rtlrect(
+				arrowX,
+				datetop,
+				arrowSize,
+				arrowSize,
+				_width);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::msgFileInBg);
+			{
+				PainterHighQualityEnabler hq(p);
+				p.drawEllipse(arrowRect);
+			}
+			if (botActive) {
+				st::historyAudioInCancel.paintInCenter(p, arrowRect);
+				if (_radial && radial) {
+					const auto &bg = selected ? st::historyFileInRadialFgSelected : st::historyFileInRadialFg;
+					const auto rinner = arrowRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+					_radial->draw(p, rinner, st::historyAudioRadialLine, bg);
+				}
+			} else {
+				st::historyAudioInDownload.paintInCenter(p, arrowRect);
+			}
+		}
 	}
 
 	const auto checkDelta = (isSong ? _st.songThumbSize : _st.fileThumbSize)
@@ -2033,6 +2143,10 @@ TextState Document::cornerDownloadTextState(
 		|| dataLoaded()
 		|| _data->loadedInMediaCache()) {
 		return result;
+		if (const auto bot = Core::App().downloadManager().loadingExternalState(_data);
+			bot && !externalLoading().has_value()) {
+			return result;
+		}
 	}
 	const auto size = st::overviewSmallCheck.size;
 	const auto shift = _st.songThumbSize + st::overviewCheckSkip - size;
@@ -2049,6 +2163,10 @@ TextState Document::getState(
 		StateRequest request) const {
 	ensureDataMediaCreated();
 	const auto loaded = dataLoaded();
+	const auto botActive = [&] {
+		const auto state = Core::App().downloadManager().loadingExternalState(_data);
+		return state.has_value() && !state->done && !externalLoading().has_value();
+	}();
 
 	if (songLayout()) {
 		const auto nameleft = _st.songPadding.left() + _st.songThumbSize + _st.songPadding.right();
@@ -2072,13 +2190,33 @@ TextState Document::getState(
 			const auto link = (!downloadInCorner()
 				&& (activeLoading()
 					|| _data->uploading()
-					|| (forceCancelShown() && !loaded)))
+					|| (forceCancelShown() && !loaded) || botActive))
 				? _cancell
 				: (loaded || _dataMedia->canBePlayed())
 				? _openl
 				: _savel;
 			return { parent(), link };
 		}
+			if (!loaded && !_data->loading()
+				&& !_data->uploading()
+				&& !Core::App().downloadManager().isDownloadedByItem(parent())
+				&& parent()->history()->session().domain().botUse().hasUsableBot()) {
+				const auto statusShown = _statusSuffix.isEmpty()
+					? _status.text()
+					: u"%1 \u00b7 %2"_q.arg(_status.text(), _statusSuffix);
+				const auto botDateText = u" \u2022 "_q + _date;
+				const auto arrowSize = st::historyAudioDownloadSize;
+				const auto arrowX = _width - arrowSize - st::msgPadding.right();
+				const auto arrowRect = style::rtlrect(
+					arrowX,
+					_st.songStatusTop,
+					arrowSize,
+					arrowSize,
+					_width);
+				if (arrowRect.contains(point)) {
+					return { parent(), _botDownloadl };
+				}
+			}
 		const auto namerect = style::rtlrect(
 			nameleft,
 			nametop,
@@ -2107,7 +2245,7 @@ TextState Document::getState(
 		if (rthumb.contains(point)) {
 			const auto link = (activeLoading()
 				|| _data->uploading()
-				|| (forceCancelShown() && !loaded))
+				|| (forceCancelShown() && !loaded) || botActive)
 				? _cancell
 				: loaded
 				? _openl
@@ -2124,6 +2262,22 @@ TextState Document::getState(
 				_width);
 			if (daterect.contains(point)) {
 				return { parent(), _msgl };
+			}
+		}
+		if (!loaded && !_data->loading()
+			&& !_data->uploading()
+			&& !Core::App().downloadManager().isDownloadedByItem(parent())
+			&& parent()->history()->session().domain().botUse().hasUsableBot()) {
+			const auto arrowSize = st::historyAudioDownloadSize;
+			const auto arrowX = _width - arrowSize - st::msgPadding.right();
+			const auto arrowRect = style::rtlrect(
+				arrowX,
+				datetop,
+				arrowSize,
+				arrowSize,
+				_width);
+			if (arrowRect.contains(point)) {
+				return { parent(), _botDownloadl };
 			}
 		}
 		if (!activeLoading() && !_data->isNull()) {
@@ -2215,11 +2369,22 @@ float64 Document::dataProgress() const {
 				1.)
 			: 0.;
 	}
+	if (const auto bot = Core::App().downloadManager().loadingExternalState(_data)) {
+		return (bot->total > 0)
+			? std::clamp(
+				bot->ready / float64(bot->total),
+				0.,
+				1.)
+			: 0.;
+	}
 	ensureDataMediaCreated();
 	return _dataMedia->progress();
 }
 
 bool Document::dataFinished() const {
+	if (Core::App().downloadManager().loadingExternalState(_data)) {
+		return false;
+	}
 	return !activeLoading() && !_data->uploading();
 }
 
@@ -2228,10 +2393,17 @@ bool Document::dataLoaded() const {
 		return false;
 	}
 	ensureDataMediaCreated();
-	return _dataMedia->loaded();
+	return _dataMedia->loaded()
+		|| Core::App().downloadManager().isDownloadedByItem(parent());
 }
 
 bool Document::dataPaused() const {
+	if (const auto external = externalLoading()) {
+		return external->paused;
+	}
+	if (const auto bot = Core::App().downloadManager().loadingExternalState(_data)) {
+		return bot->paused;
+	}
 	return _data->uploadPaused() || RadialProgressItem::dataPaused();
 }
 

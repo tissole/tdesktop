@@ -9,10 +9,14 @@
 #include "bot_use/bot_use_chat_state.h"
 #include "bot_use/bot_use_manager.h"
 #include "core/application.h"
+#include "core/file_utilities.h"
 #include "data/data_changes.h"
 #include "data/data_dedup_db.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_forum_topic.h"
+#include "data/data_peer.h"
+#include "data/data_file_click_handler.h"
 #include "data/data_download_manager.h"
 #include "data/data_file_origin.h"
 #include "data/data_location.h"
@@ -27,6 +31,7 @@
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
+#include "logs.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "mtproto/mtp_instance.h"
@@ -37,9 +42,11 @@
 #include "ui/image/image_location_factory.h"
 #include "ui/item_text_options.h"
 #include "ui/text/text_utilities.h"
+#include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "rpl/rpl.h"
 
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 
 namespace BotUse {
@@ -1841,6 +1848,246 @@ bool SendRich(
 	}
 	NotifySent(history);
 	return true;
+}
+
+void SaveViaBot(
+		not_null<Window::SessionController*> controller,
+		FullMsgId id) {
+	FileDialog::GetFolder(
+		controller->window().widget().get(),
+		tr::lng_download_path_choose(tr::now),
+		QString(),
+		[weak = base::make_weak(&controller->session()), id](
+				const QString &result) {
+			if (result.isEmpty()) {
+				return;
+			}
+			const auto strong = weak.get();
+			if (!strong) {
+				return;
+			}
+			const auto folder = result.endsWith('/')
+				? result
+				: (result + '/');
+			DownloadOrFallback(strong, id, folder, 0, {}, false);
+		});
+}
+
+void DownloadOrFallback(
+		not_null<Main::Session*> session,
+		FullMsgId id,
+		const QString &folder,
+		uint64 batchId,
+		std::shared_ptr<DownloadBatch> batch,
+		bool applySubfolder) {
+	const auto item = session->data().message(id);
+	if (!item) {
+		return;
+	}
+	const auto peerForFolder = item->history()->peer.get();
+	auto topicName = QString();
+	if (peerForFolder->isForum()) {
+		const auto rootId = item->topicRootId();
+		if (rootId != Data::ForumTopic::kGeneralId) {
+			if (const auto topic = peerForFolder->forumTopicFor(rootId)) {
+				topicName = topic->title();
+			}
+		}
+	}
+	const auto subfolder = [&] {
+		const auto media = item->media();
+		if (media && media->document()) {
+			return DownloadSubfolderForDocument(
+				media->document(),
+				peerForFolder,
+				topicName);
+		} else if (media && media->photo()) {
+			return DownloadSubfolderForPhoto(
+				peerForFolder,
+				topicName);
+		}
+		return QString();
+	}();
+	const auto resolvedFolder = (applySubfolder && !subfolder.isEmpty())
+		? (QDir(folder).filePath(subfolder) + u"/"_q)
+		: folder;
+	if (applySubfolder && !subfolder.isEmpty()) {
+		QDir().mkpath(resolvedFolder);
+	}
+	if (!batch) {
+		batch = MakeDownloadBatch(1);
+		batch->displayName = item->media() && item->media()->document()
+			? item->media()->document()->filename()
+			: QString();
+		batch->sessionId = session->uniqueId();
+		batch->destDir = resolvedFolder;
+		batch->srcName = item->history()->peer->name();
+		batchId = batch->id;
+	}
+	const auto accountDownload = [=] {
+		if (const auto media = item->media()) {
+			if (const auto document = media->document()) {
+				DocumentSaveClickHandler::SaveAndTrack(
+					id,
+					not_null<DocumentData*>{ document },
+					DocumentSaveClickHandler::Mode::ToCacheOrFile);
+			} else if (const auto photo = media->photo()) {
+				if (const auto view = photo->createMediaView()) {
+					view->wanted(Data::PhotoSize::Large, id);
+					const auto sessionPtr = session.get();
+					const auto lifetime = std::make_shared<rpl::lifetime>();
+					const auto finish = [view, lifetime, id, folder = resolvedFolder] {
+						if (view->imageBytes(Data::PhotoSize::Large).isEmpty()) {
+							return;
+						}
+						QDir().mkpath(folder);
+						const auto path = folder
+							+ filedialogDefaultName(
+								u"photo"_q,
+								u".jpg"_q,
+								folder);
+						view->saveToFile(path);
+						lifetime->destroy();
+					};
+					if (!view->imageBytes(Data::PhotoSize::Large).isEmpty()) {
+						finish();
+					} else if (sessionPtr) {
+						sessionPtr->downloaderTaskFinished(
+						) | rpl::on_next([finish] { finish(); }, *lifetime);
+					}
+				}
+			}
+		}
+	};
+	auto &manager = session->domain().botUse();
+	LOG(("BOTDL DownloadOrFallback peer=%1 msg=%2 usable=%3 doc=%4 photo=%5").arg(item->history()->peer->id.value).arg(item->id.bare).arg(int(manager.hasUsableBot())).arg(int(item->media() && item->media()->document())).arg(int(item->media() && item->media()->photo())));
+	if (!manager.hasUsableBot()) {
+		if (const auto window = session->tryResolveWindow(item->history()->peer)) {
+			window->showToast(tr::lng_bot_use_download_no_bot(tr::now));
+		}
+		accountDownload();
+		return;
+	}
+	const auto &media = item->media();
+	if (!media || (!media->document() && !media->photo())) {
+		accountDownload();
+		return;
+	}
+	DocumentData *document = media->document();
+	const auto peerId = item->history()->peer->id;
+	const auto peer = Peer{ .id = peerId, .channel = IsChannel(peerId) };
+	const auto ran = std::make_shared<bool>(false);
+	HistoryItem *rowItemRaw = nullptr;
+	if (document) {
+		rowItemRaw = Core::App().downloadManager()
+			.generateExternalItem(document, item).get();
+	}
+	const auto finishRow = [=](const Result &result) {
+		if (!rowItemRaw) {
+			return;
+		}
+		if (result.state == OperationState::Completed) {
+			Core::App().downloadManager().finishLoadingExternal(
+				not_null<HistoryItem*>{ rowItemRaw },
+				result.path);
+		} else {
+			Core::App().downloadManager().removeLoadingExternal(
+				not_null<HistoryItem*>{ rowItemRaw });
+			if (!result.path.isEmpty() && result.downloaded < result.total) {
+				const auto root = DownloadRootPath(session);
+				const auto removed = QFile::remove(result.path);
+				const auto exists = QFileInfo(result.path).exists();
+				LOG(("BOTDL cleanup path=%1 downloaded=%2 total=%3 removed=%4 exists=%5 root=%6").arg(result.path).arg(result.downloaded).arg(result.total).arg(int(removed)).arg(int(exists)).arg(root));
+				if (!exists) {
+					PruneEmptyDownloadFolders(session, result.path, root);
+				}
+				}
+			if (result.path.isEmpty()) {
+				const auto root = DownloadRootPath(session);
+				PruneEmptyDownloadFolders(session, resolvedFolder + u"/_"_q, root);
+			}
+		}
+	};
+	const auto downloadIdHolder = std::make_shared<DownloadId>();
+	if (rowItemRaw && document) {
+		Core::App().downloadManager().addLoadingExternal(
+			{ .item = not_null<HistoryItem*>{ rowItemRaw }, .document = document },
+			resolvedFolder,
+			document->size,
+			[weak = base::weak_ptr<Main::Session>(session.get()),
+					holder = downloadIdHolder] {
+				if (const auto strong = weak.get()) {
+					strong->domain().botUse().cancelDownload(*holder);
+				}
+			},
+			batchId,
+			[weak = base::weak_ptr<Main::Session>(session.get()),
+					holder = downloadIdHolder](bool paused) {
+				if (const auto strong = weak.get()) {
+					strong->domain().botUse().setDownloadPaused(
+						*holder,
+						paused);
+				}
+			});
+	}
+	auto downloadId = DownloadId();
+	downloadId = manager.download(
+		DownloadRequest{
+			.peer = peer,
+			.id = item->id,
+			.folder = resolvedFolder },
+		[rowItemRaw, session = base::weak_ptr<Main::Session>(session.get()), id](const Result &result) {
+			if (rowItemRaw && result.total > 0) {
+				Core::App().downloadManager().updateLoadingExternal(
+					not_null<HistoryItem*>{ rowItemRaw },
+					result.downloaded,
+					result.total);
+				if (const auto strong = session.get()) {
+					if (const auto chatItem = strong->data().message(id)) {
+						chatItem->history()->owner().requestItemRepaint(
+							not_null<const HistoryItem*>{ chatItem });
+					}
+				}
+			}
+		},
+		[session = base::weak_ptr<Main::Session>(session.get()),
+				id,
+				holder = downloadIdHolder,
+				finishRow,
+				ran,
+				accountDownload = std::move(accountDownload),
+				batch = std::move(batch)](
+					const Result &result) mutable {
+			if (*ran) {
+				return;
+			}
+			*ran = true;
+			finishRow(result);
+			if (batch) {
+				if (result.state == OperationState::Completed) {
+					batch->addDownloaded();
+				} else if (result.state == OperationState::Cancelled) {
+					batch->addFailed();
+				} else {
+					batch->addFailed();
+				}
+			}
+			LOG(("BOTDL done state=%1 error=%2/%3 holderId=%4").arg(int(result.state)).arg(result.error.type).arg(result.error.code).arg(*holder));
+			if (const auto strong = session.get()) {
+				if (const auto chatItem = strong->data().message(id)) {
+					chatItem->history()->owner().requestItemRepaint(
+						not_null<const HistoryItem*>{ chatItem });
+				}
+			}
+			if (result.state != OperationState::Completed
+				&& result.state != OperationState::Cancelled) {
+				if (const auto strong = session.get()) {
+					strong->domain().botUse().cancelDownload(*holder);
+					accountDownload();
+				}
+			}
+		});
+	*downloadIdHolder = downloadId;
 }
 
 void ResumeUploads(not_null<Main::Session*> session) {

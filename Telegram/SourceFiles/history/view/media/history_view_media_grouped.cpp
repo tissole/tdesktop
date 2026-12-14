@@ -37,6 +37,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/enhanced_settings.h"
 #include "core/ui_integration.h"
 #include "data/data_photo.h"
+#include "history/view/media/history_view_document.h"
+#include "history/view/media/history_view_gif.h"
 
 namespace HistoryView {
 namespace {
@@ -89,11 +91,22 @@ GroupedMedia::Part::Part(
 	Assert(media->canBeGrouped());
 }
 
+int GroupedMedia::partRowCount(int index) const {
+	const auto y = _parts[index].geometry.y();
+	auto count = 0;
+	for (const auto &part : _parts) {
+		if (std::abs(part.geometry.y() - y) < 2) {
+			++count;
+		}
+	}
+	return count;
+}
+
 void GroupedMedia::drawMessageIdInfo(
 		Painter &p,
 		const PaintContext &context,
 		const QRect &itemGeometry,
-		not_null<HistoryItem*> item) const {
+		not_null<HistoryItem*> item, int rightShift, int badgeSize, bool compact) const {
 	QString infoText;
 	const auto edited = item->Get<HistoryMessageEdited>();
 	if (edited && !item->hideEditedBadge()) {
@@ -118,14 +131,14 @@ void GroupedMedia::drawMessageIdInfo(
 
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
-	const auto font = st::msgDateFont;
+	const auto font = compact ? st::msgServiceGiftBoxBadgeFont : st::msgDateFont;
 	p.setFont(font);
 
 	auto textWidth = font->width(infoText);
 	const auto textHeight = font->height;
 	
-	const auto hPadding = 2;
-	const auto vPadding = st::msgDateImgPadding.y();
+	const auto hPadding = compact ? 1 : 2;
+	const auto vPadding = compact ? 1 : st::msgDateImgPadding.y();
 
 	auto dateW = textWidth + (2 * hPadding);
 	const auto dateH = textHeight + (2 * vPadding);
@@ -147,19 +160,18 @@ void GroupedMedia::drawMessageIdInfo(
 	}
 
 	const auto bubbleY = itemGeometry.y() + st::msgDateImgDelta;
-	const auto bubbleX = itemGeometry.x() + itemGeometry.width() - dateW - st::msgDateImgDelta;
+	auto bubbleX = itemGeometry.x() + itemGeometry.width() - dateW - st::msgDateImgDelta - rightShift;
+	bubbleX = std::max(bubbleX, itemGeometry.x() + st::msgDateImgDelta + st::msgDateImgPadding.y() + badgeSize + st::msgDateImgDelta);
 
 	// Draw with uniform style brush to avoid edge transparency differences
 	p.save();
 	p.setOpacity(0.95);
-	Ui::FillRoundRect(
-		p,
-		bubbleX,
-		bubbleY,
-		dateW,
-		dateH,
-		sti->msgDateImgBg,
-		sti->msgDateImgBgCorners);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(0, 0, 0, 190));
+	{
+		PainterHighQualityEnabler hq(p);
+		p.drawRoundedRect(QRectF(bubbleX, bubbleY, dateW, dateH), dateH / 2., dateH / 2.);
+	}
 	p.restore();
 
 	// Use proper white color for text on image bubbles
@@ -830,6 +842,9 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 			wasCache = true;
 		}
 
+		if (const auto gif = dynamic_cast<Gif*>(part.content.get())) {
+			gif->setThreeInRow(partRowCount(i) >= 3);
+		}
 		part.content->drawGrouped(
 			p,
 			partContext,
@@ -866,7 +881,8 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 			}
 
 			if (sizeBytes > 0) {
-				const auto font = st::msgDateFont;
+				const auto compactBubble = dynamic_cast<Gif*>(part.content.get()) && partRowCount(i) >= 3;
+				const auto font = compactBubble ? st::msgServiceGiftBoxBadgeFont : st::msgDateFont;
 				const auto sti = context.imageStyle();
 				const auto sizeText = Ui::FormatSizeText(sizeBytes);
 				const auto text = (durSeconds > 0)
@@ -878,8 +894,8 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 					: sizeText;
 				const auto textWidth = font->width(text);
 				const auto textHeight = font->height;
-				const auto hPadding = 2;
-				const auto vPadding = st::msgDateImgPadding.y();
+				const auto hPadding = compactBubble ? 1 : 2;
+				const auto vPadding = compactBubble ? 1 : st::msgDateImgPadding.y();
 				const auto bubbleW = textWidth + 2 * hPadding;
 				const auto bubbleH = textHeight + 2 * vPadding;
 
@@ -889,14 +905,12 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 
 				p.save();
 				p.setOpacity(0.95);
-				Ui::FillRoundRect(
-					p,
-					bubbleX,
-					bubbleY,
-					bubbleW,
-					bubbleH,
-					sti->msgDateImgBg,
-					sti->msgDateImgBgCorners);
+				p.setPen(Qt::NoPen);
+				p.setBrush(QColor(0, 0, 0, 190));
+				{
+					PainterHighQualityEnabler hq(p);
+					p.drawRoundedRect(QRectF(bubbleX, bubbleY, bubbleW, bubbleH), bubbleH / 2., bubbleH / 2.);
+				}
 				p.restore();
 
 				p.setPen(st->msgDateImgFg());
@@ -953,10 +967,14 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 				const int editedW = editedNow ? st::msgDateFont->width(editText) : 0;
 				const int timeIdW = st::msgDateFont->width(timeText + idText);
 				
+				const auto partDocument = dynamic_cast<Document*>(part.content.get());
+				const auto showBot = partDocument && partDocument->showBotButton();
+				const auto botSize = st::historyAudioDownloadSize;
 				int totalW = 0;
 				if (viewsW > 0) totalW += viewsW + textGap;
 				if (editedW > 0) totalW += editedW + textGap;
 				totalW += timeIdW;
+				if (showBot) totalW += botSize + st::msgDateSpace;
 
 				int x = itemRect.x() + itemRect.width() - totalW - st::msgDateImgDelta;
 				
@@ -996,9 +1014,28 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 					x += editedW + textGap;
 				}
 				p.drawText(x, baseY, timeText + idText);
+				if (showBot) {
+					const auto botRight = itemRect.x() + itemRect.width() - st::msgDateImgDelta;
+					const auto botRect = QRect(botRight - botSize, itemRect.y() + statustop + 5 + (st::normalFont->height - botSize) / 2, botSize, botSize);
+					p.setPen(Qt::NoPen);
+					p.setBrush(stm->msgFileBg);
+					{
+						PainterHighQualityEnabler hq(p);
+						p.drawEllipse(botRect);
+					}
+					if (partDocument->botDownloadActive()) {
+						stm->historyAudioCancel.paintInCenter(p, botRect);
+						if (const auto radial = partDocument->botRadialAnimation()) {
+							const auto rinner = botRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+							radial->draw(p, rinner, st::historyAudioRadialLine, stm->historyFileRadialFg);
+						}
+					} else {
+						stm->historyAudioDownload.paintInCenter(p, botRect);
+					}
+				}
 			} else {
 				QString infoText;
-				if (editedNow) infoText += QString::fromUtf8("✏️");
+				if (editedNow) infoText += QString::fromUtf8("??");
 				if (GetEnhancedBool("show_messages_id")) {
 					const auto msgId = item->fullId().msg;
 					if (msgId > 0) {
@@ -1011,38 +1048,58 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 					}
 				}
 
+				const auto partDocument = dynamic_cast<Document*>(part.content.get());
+				const auto showBot = partDocument && partDocument->showBotButton();
+				const auto botSize = st::historyAudioDownloadSize;
+
+				const auto itemRect = part.geometry.translated(0, groupPadding.top());
+				bool hasThumb = false;
+				if (const auto fileMedia = dynamic_cast<Data::MediaFile*>(part.item->media())) {
+					if (const auto document = fileMedia->document()) {
+						hasThumb = document->hasThumbnail() && !document->isSong();
+					}
+				}
+				const auto &docStyle = hasThumb ? st::msgFileThumbLayoutGrouped : st::msgFileLayoutGrouped;
+				const auto topMinus = isBubbleTop() ? 0 : st::msgFileTopMinus;
+				const auto statustop = docStyle.statusTop - docStyle.padding.top() - topMinus;
+				const auto baseY = itemRect.y() + statustop + st::normalFont->ascent + 5;
+
 				if (!infoText.isEmpty()) {
 					p.setFont(st::msgDateFont);
 					p.setPen(stm->msgDateFg);
-
-					const auto itemRect = part.geometry.translated(0, groupPadding.top());
-					bool hasThumb = false;
-					if (const auto fileMedia = dynamic_cast<Data::MediaFile*>(part.item->media())) {
-						if (const auto document = fileMedia->document()) {
-							hasThumb = document->hasThumbnail() && !document->isSong();
-						}
-					}
-					const auto &docStyle = hasThumb ? st::msgFileThumbLayoutGrouped : st::msgFileLayoutGrouped;
-
-					
-					// Fix alignment: Matches Document::draw LayoutMode::Grouped logic
-					const auto topMinus = isBubbleTop() ? 0 : st::msgFileTopMinus;
-					const auto statustop = docStyle.statusTop - docStyle.padding.top() - topMinus;
-					const auto baseY = itemRect.y() + statustop + st::normalFont->ascent + 5;
-					
 					const auto textWidth = st::msgDateFont->width(infoText);
-					
-					const auto textX = itemRect.x() + itemRect.width() - textWidth - st::msgDateImgDelta;
-					
+					auto textX = itemRect.x() + itemRect.width() - textWidth - st::msgDateImgDelta;
+					if (showBot) textX -= botSize + st::msgDateSpace;
 					p.drawText(textX, baseY, infoText);
 				}
+				if (showBot) {
+					const auto botRight = itemRect.x() + itemRect.width() - st::msgDateImgDelta;
+					const auto botRect = QRect(botRight - botSize, itemRect.y() + statustop + 5 + (st::normalFont->height - botSize) / 2, botSize, botSize);
+					p.setPen(Qt::NoPen);
+					p.setBrush(stm->msgFileBg);
+					{
+						PainterHighQualityEnabler hq(p);
+						p.drawEllipse(botRect);
+					}
+					if (partDocument->botDownloadActive()) {
+						stm->historyAudioCancel.paintInCenter(p, botRect);
+						if (const auto radial = partDocument->botRadialAnimation()) {
+							const auto rinner = botRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+							radial->draw(p, rinner, st::historyAudioRadialLine, stm->historyFileRadialFg);
+						}
+					} else {
+						stm->historyAudioDownload.paintInCenter(p, botRect);
+					}
+				}
 			}
-		} 
+		}
 		// --- Grid Mode Info Bubbles ---
 		else if (_mode == Mode::Grid && showInfo) {
 			if (i == 0) {
 				const auto item = part.item;
-				const auto font = st::msgDateFont;
+				const auto gifPart = dynamic_cast<Gif*>(part.content.get());
+				const auto compactBubble = gifPart && partRowCount(i) >= 3;
+				const auto font = compactBubble ? st::msgServiceGiftBoxBadgeFont : st::msgDateFont;
 				p.setFont(font);
 
 				const auto edited = item->Get<HistoryMessageEdited>() && !item->hideEditedBadge();
@@ -1079,18 +1136,26 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 
 				const auto sti = context.imageStyle();
 				const auto textHeight = font->height;
-				const auto hPadding = 2;
-				const auto vPadding = st::msgDateImgPadding.y();
+				const auto hPadding = compactBubble ? 1 : 2;
+				const auto vPadding = compactBubble ? 1 : st::msgDateImgPadding.y();
 				const auto bubbleW = totalWidth + 2 * hPadding;
 				const auto bubbleH = textHeight + 2 * vPadding;
 
 				const auto itemGeometry = part.geometry.translated(0, groupPadding.top());
-				const auto bubbleX = itemGeometry.x() + itemGeometry.width() - bubbleW - st::msgDateImgDelta;
+				const auto showBotGif = gifPart && gifPart->showBotButton();
+				const auto botSizeGif = partRowCount(i) >= 2 ? st::historyAudioDownloadSize : 31;
+				auto bubbleX = itemGeometry.x() + itemGeometry.width() - bubbleW - st::msgDateImgDelta - (showBotGif ? botSizeGif + st::msgDateImgDelta : 0);
+				bubbleX = std::max(bubbleX, itemGeometry.x() + st::msgDateImgDelta + st::msgDateImgPadding.y() + botSizeGif + st::msgDateImgDelta);
 				const auto bubbleY = itemGeometry.y() + st::msgDateImgDelta;
 
 				p.save();
 				p.setOpacity(0.95);
-				Ui::FillRoundRect(p, bubbleX, bubbleY, bubbleW, bubbleH, sti->msgDateImgBg, sti->msgDateImgBgCorners);
+				p.setPen(Qt::NoPen);
+				p.setBrush(QColor(0, 0, 0, 190));
+				{
+					PainterHighQualityEnabler hq(p);
+					p.drawRoundedRect(QRectF(bubbleX, bubbleY, bubbleW, bubbleH), bubbleH / 2., bubbleH / 2.);
+				}
 				p.restore();
 
 				p.setPen(st->msgDateImgFg());
@@ -1128,10 +1193,47 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 					_parent->drawRightAction(p, context, fastShareLeft, fastShareTop, width());
 				}
 			} else {
-				drawMessageIdInfo(p, context, part.geometry.translated(0, groupPadding.top()), part.item);
+				const auto gifPart = dynamic_cast<Gif*>(part.content.get());
+				const auto botSizeGif = partRowCount(i) >= 2 ? st::historyAudioDownloadSize : 31;
+				const auto shiftRight = (gifPart && gifPart->showBotButton())
+					? botSizeGif + st::msgDateImgDelta
+					: 0;
+				drawMessageIdInfo(p, context, part.geometry.translated(0, groupPadding.top()), part.item, shiftRight, botSizeGif, gifPart && partRowCount(i) >= 3);
 			}
 		}
 
+		if (_mode == Mode::Grid) {
+			if (const auto gif = dynamic_cast<Gif*>(part.content.get())) {
+				if (gif->showBotButton()) {
+					const auto botSize = partRowCount(i) >= 2 ? st::historyAudioDownloadSize : 31;
+					const auto sti = context.imageStyle();
+					const auto itemGeometry = part.geometry.translated(0, groupPadding.top());
+					const auto botRight = itemGeometry.x() + itemGeometry.width() - st::msgDateImgDelta;
+					const auto botRect = QRect(botRight - botSize, itemGeometry.y() + st::msgDateImgDelta, botSize, botSize);
+					p.setPen(Qt::NoPen);
+					p.setBrush(sti->msgDateImgBg);
+					{
+						PainterHighQualityEnabler hq(p);
+						p.drawEllipse(botRect);
+					}
+					{
+						p.save();
+						const auto ratio = float64(botSize) / st::historyVideoDownloadSize;
+						p.translate(botRect.center());
+						p.scale(ratio, ratio);
+						(gif->botDownloadActive() ? sti->historyVideoCancel : sti->historyVideoDownload).paintInCenter(p, QRect(-st::historyVideoDownloadSize / 2, -st::historyVideoDownloadSize / 2, st::historyVideoDownloadSize, st::historyVideoDownloadSize));
+						p.restore();
+					}
+					if (gif->botDownloadActive()) {
+						if (const auto radial = gif->botRadialAnimation(); radial && radial->animating()) {
+							const auto radialLine = int(st::historyVideoRadialLine * (float64(botSize) / st::historyVideoDownloadSize));
+							const auto rinner = botRect.marginsRemoved(QMargins(radialLine, radialLine, radialLine, radialLine));
+							radial->draw(p, rinner, radialLine, sti->historyFileThumbRadialFg);
+						}
+					}
+				}
+			}
+		}
 		// --- Draw Caption ---
 		if ((_mode == Mode::Grid) && part._captionHeight > 0 && !part.captionRect.isEmpty()) {
 			auto captionRect = part.captionRect.translated(0, groupPadding.top());
@@ -1305,6 +1407,37 @@ TextState GroupedMedia::getPartState(
 				request);
 			AddTextStateOffset(&result, uint16(shift));
 			result.itemId = part.item->fullId();
+			const auto partDocument = dynamic_cast<Document*>(part.content.get());
+			const auto showBot = partDocument && partDocument->showBotButton();
+			const auto botSize = st::historyAudioDownloadSize;
+			if (showBot && _mode == Mode::Column) {
+				bool hasThumb = false;
+				if (const auto fileMedia = dynamic_cast<Data::MediaFile*>(part.item->media())) {
+					if (const auto document = fileMedia->document()) {
+						hasThumb = document->hasThumbnail() && !document->isSong();
+					}
+				}
+				const auto &docStyle = hasThumb ? st::msgFileThumbLayoutGrouped : st::msgFileLayoutGrouped;
+				const auto botTopMinus = isBubbleTop() ? 0 : st::msgFileTopMinus;
+				const auto botStatustop = docStyle.statusTop - docStyle.padding.top() - botTopMinus;
+				const auto botRight = part.geometry.x() + part.geometry.width() - st::msgDateImgDelta;
+				const auto botRect = QRect(botRight - botSize, part.geometry.y() + botStatustop + 5 + (st::normalFont->height - botSize) / 2, botSize, botSize);
+				if (botRect.contains(point - QPoint(0, groupPadding.top()))) {
+					result.link = partDocument->botDownloadLink();
+					return result;
+				}
+			}
+			const auto partGif = dynamic_cast<Gif*>(part.content.get());
+			const auto showBotGif = partGif && partGif->showBotButton();
+			const auto botSizeGrid = partRowCount(i) >= 2 ? st::historyAudioDownloadSize : 31;
+			if (showBotGif && _mode == Mode::Grid) {
+				const auto botRight = part.geometry.x() + part.geometry.width() - st::msgDateImgDelta;
+				const auto botRect = QRect(botRight - botSizeGrid, part.geometry.y() + st::msgDateImgDelta, botSizeGrid, botSizeGrid);
+				if (botRect.contains(point - QPoint(0, groupPadding.top()))) {
+					result.link = partGif->botDownloadLink();
+					return result;
+				}
+			}
 
 			const auto item = part.item;
 			const auto edited = item->Get<HistoryMessageEdited>();
@@ -1352,6 +1485,7 @@ TextState GroupedMedia::getPartState(
 					if (viewsW > 0) totalW += viewsW + textGap;
 					if (editedW > 0) totalW += editedW + textGap;
 					totalW += timeIdW;
+					if (showBot) totalW += botSize + st::msgDateSpace;
 
 					const int startX = currentRight - st::msgDateImgDelta - totalW;
 					int currentX = startX;
@@ -1429,7 +1563,7 @@ TextState GroupedMedia::getPartState(
 						const auto vPadding = st::msgDateImgPadding.y();
 						const auto dateW = textWidth + (2 * hPadding);
 						const auto dateH = textHeight + 2 * vPadding;
-						const auto bubbleX = currentRight - dateW - st::msgDateImgDelta;
+						const auto bubbleX = currentRight - dateW - st::msgDateImgDelta - (showBot ? botSize + st::msgDateSpace : 0);
 						const auto bubbleY = y;
 						const QRect infoRect(bubbleX, bubbleY, dateW, dateH);
 
@@ -1475,17 +1609,20 @@ TextState GroupedMedia::getPartState(
 				}
 
 				if (!infoText.isEmpty()) {
-					const auto textWidth = st::msgDateFont->width(infoText);
-					const auto textHeight = st::msgDateFont->height;
-					const auto hPadding = 2;
-					const auto vPadding = st::msgDateImgPadding.y();
+					const auto compactBubble = partGif && partRowCount(i) >= 3;
+					const auto bubbleFont = compactBubble ? st::msgServiceGiftBoxBadgeFont : st::msgDateFont;
+					const auto textWidth = bubbleFont->width(infoText);
+					const auto textHeight = bubbleFont->height;
+					const auto hPadding = compactBubble ? 1 : 2;
+					const auto vPadding = compactBubble ? 1 : st::msgDateImgPadding.y();
 					const auto dateW = textWidth + (2 * hPadding);
 					const auto dateH = textHeight + 2 * vPadding;
 					const auto itemRect = part.geometry;
 
-					const auto bubbleX = (dateW > itemRect.width())
+					auto bubbleX = (dateW > itemRect.width())
 						? itemRect.x()
-						: (itemRect.x() + itemRect.width() - dateW);
+						: (itemRect.x() + itemRect.width() - dateW - (showBotGif ? botSizeGrid + st::msgDateImgDelta : 0));
+					bubbleX = std::max(bubbleX, itemRect.x() + st::msgDateImgDelta + st::msgDateImgPadding.y() + botSizeGrid + st::msgDateImgDelta);
 					const auto bubbleY = itemRect.y();
 					const QRect infoRect(bubbleX, bubbleY, dateW, dateH);
 
@@ -1565,7 +1702,9 @@ TextState GroupedMedia::textState(QPoint point, StateRequest request) const {
 
 			// Manually calculate the info rect to match the drawing logic.
 			const auto item = firstPart->item;
-			const auto font = st::msgDateFont;
+			const auto firstGifEarly = dynamic_cast<Gif*>(firstPart->content.get());
+			const auto compactBubble = firstGifEarly && partRowCount(0) >= 3;
+			const auto font = compactBubble ? st::msgServiceGiftBoxBadgeFont : st::msgDateFont;
 
 			const auto edited = item->Get<HistoryMessageEdited>() && !item->hideEditedBadge();
 			const auto dateText = QLocale().toString(
@@ -1594,11 +1733,14 @@ TextState GroupedMedia::textState(QPoint point, StateRequest request) const {
 				totalWidth += textPadding + viewsWidth;
 			}
 
-			const auto hPadding = 2;
-			const auto vPadding = st::msgDateImgPadding.y();
+			const auto hPadding = compactBubble ? 1 : 2;
+			const auto vPadding = compactBubble ? 1 : st::msgDateImgPadding.y();
 			const auto bubbleW = totalWidth + 2 * hPadding;
 			const auto bubbleH = font->height + 2 * vPadding;
-			const auto bubbleX = right - bubbleW - st::msgDateImgDelta;
+			const auto firstGif = dynamic_cast<Gif*>(firstPart->content.get());
+			const auto botSizeFirst = partRowCount(0) >= 2 ? st::historyAudioDownloadSize : 31;
+			auto bubbleX = right - bubbleW - st::msgDateImgDelta - ((firstGif && firstGif->showBotButton()) ? botSizeFirst + st::msgDateImgDelta : 0);
+			bubbleX = std::max(bubbleX, firstItemGeometry.x() + st::msgDateImgDelta + st::msgDateImgPadding.y() + botSizeFirst + st::msgDateImgDelta);
 			const auto bubbleY = bottom + st::msgDateImgDelta; // 'bottom' here is actually the top edge.
 
 			const QRect infoRect(bubbleX, bubbleY, bubbleW, bubbleH);

@@ -55,6 +55,7 @@ public:
 		int amountAtRequestStart,
 		crl::time timeAtRequestStart);
 	void checkSendNextAfterSuccess(MTP::DcId dcId);
+	void sessionFlooded(MTP::DcId dcId, crl::time wait);
 	[[nodiscard]] int chooseSessionIndex(MTP::DcId dcId) const;
 
 	void notifyNonPremiumDelay(DocumentId id) {
@@ -80,6 +81,7 @@ private:
 			int priority = 0;
 		};
 		std::vector<Enqueued> _tasks;
+		mutable std::size_t _rrIndex = 0;
 
 	};
 	struct DcSessionBalanceData {
@@ -98,6 +100,24 @@ private:
 		int sessionRemoveTimes = 0;
 		int timeouts = 0; // Since all sessions had successes >= required.
 		int totalRequested = 0;
+		crl::time lastFlood = 0;
+		crl::time floodSuppressUntil = 0;
+		float64 floodRate = 0.;
+		float64 floodCeiling = 0.;
+		crl::time lastRateIncrease = 0;
+		crl::time pacingLastFlood = 0;
+		crl::time nextPartAllowedAt = 0;
+		crl::time nextBurstAt = 0;
+		crl::time burstUntil = 0;
+		crl::time burstStart = 0;
+		crl::time burstGraceUntil = 0;
+		int burstCleanStreak = 0;
+		bool floodSeen = false;
+		float64 latencyEma = 0.;
+		float64 latencyBaseline = 0.;
+		crl::time latencyWindowStart = 0;
+		crl::time lastLatencyTrim = 0;
+		crl::time lastLatencyProbe = 0;
 	};
 
 	void checkSendNext();
@@ -111,6 +131,7 @@ private:
 
 	void resetGeneration();
 	void sessionTimedOut(MTP::DcId dcId, int index);
+	[[nodiscard]] bool isPremiumAccount() const;
 	void removeSession(MTP::DcId dcId);
 
 	const not_null<ApiWrap*> _api;
@@ -123,6 +144,16 @@ private:
 
 	base::flat_map<MTP::DcId, crl::time> _killSessionsWhen;
 	base::Timer _killSessionsTimer;
+	base::Timer _pacingTimer;
+	crl::time _pacingWakeAt = 0;
+	float64 _aggRate = 0.;
+	float64 _aggCeiling = 0.;
+	crl::time _aggLastFlood = 0;
+	crl::time _aggNextAllowedAt = 0;
+	crl::time _aggNextBurstAt = 0;
+	crl::time _aggBurstUntil = 0;
+	crl::time _aggBurstStart = 0;
+	crl::time _aggBurstGraceUntil = 0;
 
 	base::flat_map<MTP::DcId, Queue> _queues;
 	rpl::lifetime _lifetime;

@@ -135,7 +135,7 @@ public:
 	~RadialProgressItem();
 
 protected:
-	ClickHandlerPtr _openl, _savel, _cancell;
+	ClickHandlerPtr _openl, _savel, _cancell, _pausel;
 	void setLinks(
 		ClickHandlerPtr &&openl,
 		ClickHandlerPtr &&savel,
@@ -460,6 +460,7 @@ private:
 struct DocumentExternalLoading {
 	int64 ready = 0;
 	int64 total = 0;
+	bool paused = false;
 };
 
 struct DocumentFields {
@@ -474,6 +475,7 @@ struct DocumentFields {
 	std::function<bool(qint64 *, qint64 *)> savedProgress;
 	Fn<std::optional<DocumentExternalLoading>()> externalLoading;
 	Fn<void()> externalCancel;
+	Fn<void(bool)> externalPause;
 	bool boldName = false;
 	bool hideDate = false;
 	bool noThumb = false;
@@ -532,11 +534,12 @@ private:
 	QString _nameOverride;
 	mutable std::shared_ptr<Data::DocumentMedia> _dataMedia;
 	StatusText _status;
-	ClickHandlerPtr _msgl, _namel;
+	ClickHandlerPtr _msgl, _namel, _botDownloadl;
 
 	const style::OverviewFileLayout &_st;
 	const ::Layout::DocumentGenericPreview _generic;
 	const Fn<std::optional<DocumentExternalLoading>()> _externalLoading;
+	const Fn<void(bool)> _externalPause;
 
 	bool _thumbLoaded = false;
 	bool _thumbFromCover = false;

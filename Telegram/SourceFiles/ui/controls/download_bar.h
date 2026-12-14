@@ -55,6 +55,7 @@ struct DownloadBarContent {
 	int64 uploadSingleReady = 0;
 	int64 uploadSingleTotal = 0;
 	bool uploadPaused = false;
+	bool downloadPaused = false;
 };
 
 class DownloadBar final {

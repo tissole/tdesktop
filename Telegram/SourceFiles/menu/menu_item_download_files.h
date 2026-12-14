@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <functional>
+
 class HistoryInner;
 class HistoryItem;
 
@@ -36,5 +38,11 @@ void AddDownloadFilesAction(
 	not_null<Window::SessionController*> window,
 	const std::vector<not_null<HistoryItem*>> &items,
 	not_null<HistoryInner*> list);
+
+void AddDownloadFilesAction(
+	not_null<Ui::PopupMenu*> menu,
+	not_null<Window::SessionController*> window,
+	const std::vector<not_null<HistoryItem*>> &items,
+	std::function<void()> done);
 
 } // namespace Menu

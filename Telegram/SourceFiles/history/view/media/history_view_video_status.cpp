@@ -63,7 +63,12 @@ void PaintVideoCornerStatus(
 		statusWidth,
 		statusHeight,
 		outerWidth);
-	Ui::FillRoundRect(p, around, sti->msgDateImgBg, sti->msgDateImgBgCorners);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(0, 0, 0, 190));
+	{
+		PainterHighQualityEnabler hq(p);
+		p.drawRoundedRect(around, around.height() / 2., around.height() / 2.);
+	}
 	p.setFont(font);
 	p.setPen(st->msgDateImgFg());
 	p.drawTextLeft(

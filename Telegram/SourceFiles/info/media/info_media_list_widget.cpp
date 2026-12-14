@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
 #include "history/view/history_view_context_menu.h"
+#include "menu/menu_item_download_files.h"
 #include "media/stories/media_stories_controller.h" // ...TogglePinnedToast.
 #include "media/stories/media_stories_share.h" // PrepareShareBox.
 #include "media/stories/media_stories_stealth.h"
@@ -1811,11 +1812,14 @@ void ListWidget::showContextMenu(
 	_contextMenu = base::make_unique_q<Ui::PopupMenu>(
 		this,
 		st::popupMenuWithIcons);
+	const auto realItem = downloadsProvider
+		? downloadsProvider->realItemFor(item)
+		: nullptr;
 	if (item->isHistoryEntry() || _controller->isDownloads()) {
 		_contextMenu->addAction(
 			tr::lng_context_to_msg(tr::now),
 			crl::guard(this, [=] {
-				if (const auto item = MessageByGlobalId(globalId)) {
+				if (const auto item = MessageByGlobalId(realItem ? realItem->globalId() : globalId)) {
 					_controller->notifyJumpToMessage();
 					JumpToMessageClickHandler(item)->onClick({});
 				}
@@ -1863,7 +1867,9 @@ void ListWidget::showContextMenu(
 
 	if (isDlAggregate && overSelected == SelectionState::NoSelectedItems) {
 		_contextMenu->addAction(
-			tr::lng_tm_dl_clear_batch(tr::now),
+			(downloadsProvider->isSingleDownloadAggregate(item)
+				? tr::lng_tm_item_clear_download(tr::now)
+				: tr::lng_tm_dl_clear_batch(tr::now)),
 			crl::guard(this, [=] {
 				downloadsProvider->clearDownloadRun(
 					downloadsProvider->downloadAggregateBatchId(item));
@@ -1983,7 +1989,7 @@ void ListWidget::showContextMenu(
 			tr::lng_context_cancel_download(tr::now),
 			[globalId] {
 				if (const auto item = MessageByGlobalId(globalId)) {
-					Core::App().downloadManager().cancelLoadingExternal(item);
+					Core::App().downloadManager().cancelWithConfirmation(item);
 				}
 			},
 			&st::menuIconCancel);
@@ -2086,6 +2092,23 @@ void ListWidget::showContextMenu(
 					&st::menuIconClear);
 			}
 		} else {
+			{
+				auto downloadItems = std::vector<not_null<HistoryItem*>>();
+				downloadItems.reserve(_selected.size());
+				for (const auto &entry : collectSelectedItems().list) {
+					if (const auto selectedItem = MessageByGlobalId(
+						entry.globalId)) {
+						if (!Core::App().downloadManager().isDownloadedByItem(selectedItem)) {
+						downloadItems.push_back(selectedItem);
+						}
+					}
+				}
+					Menu::AddDownloadFilesAction(
+					_contextMenu.get(),
+					_controller->parentController(),
+					downloadItems,
+					crl::guard(this, [this] { clearSelected(); }));
+			}
 			if (canDeleteAll()) {
 				_contextMenu->addAction(
 					tr::lng_context_delete_selected(tr::now),
@@ -2132,16 +2155,38 @@ void ListWidget::showContextMenu(
 						(unpin ? &st::menuIconUnpin : &st::menuIconPin));
 				}
 			}
+			auto linkItem = item;
+			if (realItem) {
+				linkItem = not_null<HistoryItem*>{ realItem };
+			}
 			HistoryView::AddPostLinkAction(
 				_contextMenu.get(),
 				_controller->parentController(),
-				item,
+				linkItem,
 				HistoryView::Context::History);
-			if (selectionData.canForward) {
+			const auto canForwardReal = realItem
+				&& realItem != item
+				&& realItem->allowsForward()
+				&& &realItem->history()->session()
+					== &_controller->session();
+			if (selectionData.canForward || canForwardReal) {
 				_contextMenu->addAction(
 					tr::lng_context_forward_msg(tr::now),
-					crl::guard(this, [=] { forwardItem(globalId); }),
+					crl::guard(this, [=] {
+						forwardItem(canForwardReal
+							? realItem->globalId()
+							: globalId);
+					}),
 					&st::menuIconForward);
+			}
+			const auto alreadyDownloaded =
+				Core::App().downloadManager().isDownloadedByItem(item);
+			if (!_controller->isDownloads() && !alreadyDownloaded) {
+				Menu::AddDownloadFilesAction(
+					_contextMenu.get(),
+					_controller->parentController(),
+					std::vector<not_null<HistoryItem*>>{ item },
+					[] {});
 			}
 			const auto isUpload = [&]() -> bool {
 				if (const auto media = item->media()) {

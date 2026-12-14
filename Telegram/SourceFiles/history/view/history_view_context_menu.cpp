@@ -5,6 +5,8 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
+#include "bot_use/bot_use_manager.h"
+#include "bot_use/bot_use_sending.h"
 #include "history/view/history_view_context_menu.h"
 
 #include "api/api_attached_stickers.h"
@@ -24,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "bot_use/bot_use_sending.h"
 #include "history/view/history_view_list_widget.h"
+#include "main/main_domain.h"
 #include "history/view/controls/history_view_suggest_options.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_reaction_preview.h"
@@ -443,6 +446,11 @@ void AddPhotoActions(
 				&photo->session(),
 				[=] { SavePhotoToFile(photo, item); }),
 			&st::menuIconSaveImage);
+		if (list->controller()->session().domain().botUse().hasUsableBot()) {
+			menu->addAction(tr::lng_bot_use_save_as_via_bot(tr::now), [=] {
+				BotUse::SaveViaBot(list->controller(), contextId);
+			}, &st::menuIconSaveImage);
+		}
 		menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
 			const auto item = photo->owner().message(contextId);
 			if (item && !list->showCopyMediaRestriction(item)) {

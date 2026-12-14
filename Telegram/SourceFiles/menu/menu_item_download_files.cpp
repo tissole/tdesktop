@@ -21,12 +21,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_photo_media.h"
 #include "data/data_session.h"
 #include "data/data_forum_topic.h"
+#include "bot_use/bot_use_manager.h"
+#include "bot_use/bot_use_sending.h"
 #include "data/data_peer.h"
 #include "history/history.h"
 #include "history/history_inner_widget.h"
 #include "history/history_item.h"
 #include "history/view/history_view_list_widget.h" // HistoryView::SelectedItem.
 #include "lang/lang_keys.h"
+#include "main/main_domain.h"
+#include "logs.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
 #include "rpl/rpl.h"
@@ -76,9 +80,12 @@ void AddAction(
 		Documents &&documents,
 		Photos &&photos,
 		Fn<void()> callback) {
-	const auto text = documents.empty()
-		? tr::lng_context_save_images_selected(tr::now)
-		: tr::lng_context_save_documents_selected(tr::now);
+	const auto singleDownload = (documents.size() + photos.size() == 1);
+	const auto text = singleDownload
+		? tr::lng_media_download(tr::now)
+		: documents.empty()
+			? tr::lng_context_save_images_selected(tr::now)
+			: tr::lng_context_save_documents_selected(tr::now);
 	const auto icon = documents.empty()
 		? &st::menuIconSaveImage
 		: &st::menuIconDownload;
@@ -524,6 +531,62 @@ void AddAction(
 			save(QString());
 		}
 	}, icon);
+
+	if (controller->session().domain().botUse().hasUsableBot()) {
+		auto origins = std::vector<FullMsgId>();
+		for (const auto &[document, origin] : documents) {
+			origins.push_back(origin);
+		}
+		for (const auto &[photo, origin] : photos) {
+			origins.push_back(origin);
+		}
+		const auto startBotDownloads = [weak, origins, callback](
+				const QString &folder) {
+			const auto controller = weak.get();
+			if (!controller) {
+				return;
+			}
+			const auto batch = (origins.size() > 1)
+				? MakeDownloadBatch(int(origins.size()))
+				: std::shared_ptr<DownloadBatch>();
+			if (batch) {
+				batch->sessionId = controller->session().uniqueId();
+				batch->destDir = folder.isEmpty()
+					? File::DefaultDownloadPath(&controller->session())
+					: folder;
+				if (const auto item = controller->session().data().message(
+						origins.front())) {
+					batch->srcName = item->history()->peer->name();
+				}
+			}
+			for (const auto &origin : origins) {
+				BotUse::DownloadOrFallback(
+					&controller->session(),
+					origin,
+					folder,
+					batch ? batch->id : 0,
+					batch);
+			}
+			callback();
+		};
+		if (!documents.empty() || !photos.empty()) {
+			menu->addAction(
+				tr::lng_bot_use_download_selected_via_bot(tr::now),
+				[=] {
+					const auto controller = weak.get();
+					if (!controller) {
+						startBotDownloads(QString());
+						return;
+					}
+					const auto downloadPath = Core::App().settings().downloadPath();
+					const auto folder = downloadPath.isEmpty()
+						? File::DefaultDownloadPath(&controller->session())
+						: downloadPath;
+					startBotDownloads(folder);
+				},
+				icon);
+		}
+	}
 }
 
 } // namespace
@@ -581,6 +644,32 @@ void AddDownloadFilesAction(
 		}
 	};
 	AddAction(menu, window, std::move(docs), std::move(photos), done);
+}
+
+void AddDownloadFilesAction(
+	not_null<Ui::PopupMenu*> menu,
+	not_null<Window::SessionController*> window,
+	const std::vector<not_null<HistoryItem*>> &items,
+	std::function<void()> done) {
+	if (items.empty()) {
+		return;
+	}
+	auto docs = Documents();
+	auto photos = Photos();
+	for (const auto &item : items) {
+		if (!Collected(item, docs, photos)) {
+			return;
+		}
+	}
+	if (docs.empty() && photos.empty()) {
+		return;
+	}
+	AddAction(menu, window, std::move(docs), std::move(photos),
+		[done = std::move(done)] {
+			if (done) {
+				done();
+			}
+		});
 }
 
 } // namespace Menu

@@ -23,6 +23,7 @@ public:
 	void finish();
 	void reset();
 	[[nodiscard]] bool hasCredentials() const;
+	[[nodiscard]] bool hasUsableBot() const;
 	[[nodiscard]] bool busy() const;
 	[[nodiscard]] Error storageError() const;
 	[[nodiscard]] Error setApiCredentials(ApiCredentials credentials);
@@ -177,6 +178,8 @@ public:
 		Completion progress = {},
 		Completion done = {});
 	void cancelDownload(DownloadId id);
+	void setDownloadPaused(DownloadId id, bool paused);
+	void setAllDownloadsPaused(bool paused);
 	void setDownloadFallback(Fn<void(DownloadRequest, Completion)> fallback);
 	[[nodiscard]] rpl::producer<Result> downloadResults() const;
 

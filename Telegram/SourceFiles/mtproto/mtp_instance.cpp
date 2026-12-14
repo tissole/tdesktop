@@ -106,6 +106,8 @@ public:
 
 	[[nodiscard]] auto nonPremiumDelayedRequests() const
 	-> rpl::producer<mtpRequestId>;
+	[[nodiscard]] auto floodDelayedRequests() const
+		-> rpl::producer<mtpRequestId>;
 	[[nodiscard]] rpl::producer<> frozenErrorReceived() const;
 
 	void restart();
@@ -301,6 +303,7 @@ private:
 	Fn<void(ShiftedDcId shiftedDcId)> _sessionResetHandler;
 
 	rpl::event_stream<mtpRequestId> _nonPremiumDelayedRequests;
+	rpl::event_stream<mtpRequestId> _floodDelayedRequests;
 	rpl::event_stream<> _frozenErrorReceived;
 
 	base::Timer _checkDelayedTimer;
@@ -579,6 +582,10 @@ rpl::producer<ShiftedDcId> Instance::Private::restartsByTimeout() const {
 auto Instance::Private::nonPremiumDelayedRequests() const
 -> rpl::producer<mtpRequestId> {
 	return _nonPremiumDelayedRequests.events();
+}
+auto Instance::Private::floodDelayedRequests() const
+-> rpl::producer<mtpRequestId> {
+	return _floodDelayedRequests.events();
 }
 
 rpl::producer<> Instance::Private::frozenErrorReceived() const {
@@ -1660,6 +1667,9 @@ bool Instance::Private::onErrorDefault(
 
 		checkDelayedRequests();
 
+		if (m1.hasMatch() || m2.hasMatch()) {
+			_floodDelayedRequests.fire_copy(requestId);
+		}
 		if (nonPremiumDelay) {
 			_nonPremiumDelayedRequests.fire_copy(requestId);
 		}
@@ -2055,6 +2065,9 @@ rpl::producer<ShiftedDcId> Instance::restartsByTimeout() const {
 
 rpl::producer<mtpRequestId> Instance::nonPremiumDelayedRequests() const {
 	return _private->nonPremiumDelayedRequests();
+}
+rpl::producer<mtpRequestId> Instance::floodDelayedRequests() const {
+	return _private->floodDelayedRequests();
 }
 
 rpl::producer<> Instance::frozenErrorReceived() const {

@@ -186,6 +186,10 @@ rpl::producer<SparseIdsSlice> SharedMediaViewer(
 			return builder->invalidateBottom();
 		}) | rpl::on_next(pushNextSnapshot, lifetime);
 
+		if (builder->applyInitial(session->storage().snapshot(
+			Storage::SharedMediaQuery(key, limitBefore, limitAfter)))) {
+			pushNextSnapshot();
+		}
 		using Result = Storage::SharedMediaResult;
 		session->storage().query(Storage::SharedMediaQuery(
 			key,

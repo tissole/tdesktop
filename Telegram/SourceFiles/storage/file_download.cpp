@@ -274,6 +274,7 @@ bool FileLoader::checkForOpen() {
 			return true;
 		}
 	} else {
+		QDir().mkpath(QFileInfo(_filename).absolutePath());
 		_fileIsOpen = _file.open(QIODevice::WriteOnly);
 		if (_fileIsOpen) {
 			return true;
@@ -484,6 +485,7 @@ bool FileLoader::finalizeResult() {
 	}
 	if (!_filename.isEmpty() && (_toCache == LoadToCacheAsWell)) {
 		if (!_fileIsOpen) {
+			QDir().mkpath(QFileInfo(_filename).absolutePath());
 			_fileIsOpen = _file.open(QIODevice::WriteOnly);
 		}
 		_file.seek(0);

@@ -179,6 +179,19 @@ void AddAnimatedButton(
 			},
 		};
 	});
+	const auto rotateId = BotUse::Settings::Option::RotateDownloadsOnFlood.id;
+	builder.add(nullptr, [=] {
+		return Builder::SearchEntry{
+			.id = BotUse::Settings::ControlId(rotateId),
+			.title = BotUse::Settings::OptionTitle(rotateId),
+			.keywords = {
+				u"bot"_q,
+				u"download"_q,
+				u"flood"_q,
+				u"rotate"_q,
+			},
+		};
+	});
 	const auto richId = BotUse::Settings::Option::AutoSwitchRichEditor.id;
 	builder.add(nullptr, [=] {
 		return Builder::SearchEntry{
@@ -253,7 +266,9 @@ void BotUseSettings::setupContent() {
 	addToggleOption(
 		behavior,
 		BotUse::Settings::Option::AutoSwitchRichEditor);
-
+	addToggleOption(
+		behavior,
+		BotUse::Settings::Option::RotateDownloadsOnFlood);
 	refreshBots();
 	controller()->session().domain().botUse().changes(
 	) | rpl::on_next([=] { refreshBots(); }, lifetime());

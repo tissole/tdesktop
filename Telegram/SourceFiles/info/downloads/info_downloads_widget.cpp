@@ -214,7 +214,7 @@ void Widget::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 	const auto downloadsRunning = loadingManager.anyResumable();
 	const auto downloadsPaused = loadingManager.anyPaused()
 		|| (loadingManager.dlResumeCount() > 0);
-	const auto downloadsFinished = loadingManager.anyFinishedLoading();
+	const auto downloadsFinished = !loadingManager.finishedDownloadIds().empty();
 	const auto uploadsActive = Core::App().uploaderAny();
 	const auto uploadsRunning = Core::App().uploaderAnyActive();
 	const auto uploadsPaused = Core::App().uploaderAnyPaused();
@@ -412,7 +412,7 @@ void Widget::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 				},
 				&st::menuIconDownload);
 		}
-		if (hasAnyRunning || hasAnyPaused) {
+		if (hasAnyRunning) {
 			addAction(
 				tr::lng_tm_all_cancel(tr::now),
 				[=] {
@@ -495,7 +495,7 @@ void Widget::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 				},
 				&st::menuIconDownload);
 		}
-		if (downloadsRunning || downloadsPaused) {
+		if (downloadsRunning) {
 			addAction(
 				tr::lng_tm_dl_cancel_all(tr::now),
 				[=] {
@@ -567,7 +567,7 @@ void Widget::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 				},
 				&st::menuIconDownload);
 		}
-		if (uploadsActive || uploadsPaused || uploadsOnlyOnDisk) {
+		if (uploadsRunning) {
 			addAction(
 				tr::lng_tm_ul_cancel_all(tr::now),
 				[=] {

@@ -79,7 +79,13 @@ void DownloadBar::show(DownloadBarContent &&content) {
 		return;
 	}
 	_content = content;
-	if (_content.uploadPaused) {
+	const auto downloadsActive = !_content.downloadPaused
+		&& (_content.count > _content.done);
+	const auto uploadsActive = !_content.uploadPaused
+		&& (_content.uploadCount > _content.uploadDone);
+	const auto forwardsActive = (_content.efCount > _content.efDone)
+		|| (_content.nfCount > 0 && _content.nfDone < _content.nfCount);
+	if (!downloadsActive && !uploadsActive && !forwardsActive) {
 		_radial.pause(computeProgress());
 	} else {
 		_radial.resume();

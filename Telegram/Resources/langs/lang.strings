@@ -550,6 +550,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_bot_use_disable_typing_status" = "Disable sending typing status";
 "lng_bot_use_auto_switch_rich_editor" = "Auto switch to bot when opening rich editor";
 "lng_bot_use_allow_reply_and_repeat_bots" = "Allow replying and repeating bot messages";
+"lng_bot_use_rotate_downloads_on_flood" = "Rotate bots on download flood";
+"lng_bot_use_download_via_bot" = "Save via Bot...";
+"lng_bot_use_save_as_via_bot" = "Save As via Bot...";
+"lng_bot_use_download_selected_via_bot" = "Download via Bot";
+"lng_bot_use_download_no_bot" = "No bot available - downloading with your account.";
 "lng_bot_use_behavior" = "Behavior";
 "lng_bot_use_settings" = "BotUse Settings";
 "lng_bot_use_about" = "We recommend reading the {link} before using BotUse.";

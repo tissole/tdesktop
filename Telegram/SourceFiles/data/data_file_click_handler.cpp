@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document_resolver.h"
 #include "data/data_session.h"
 #include "data/data_download_manager.h"
+#include "bot_use/bot_use_sending.h"
 #include "enhanced_forward.h"
 #include "storage/file_upload.h"
 #include "data/data_photo.h"
@@ -447,6 +448,24 @@ void DocumentSaveClickHandler::onClickImpl() const {
 	SaveAndTrack(context(), document());
 }
 
+void DocumentBotDownloadClickHandler::onClickImpl() const {
+	const auto item = document()->owner().message(context());
+	if (!item) {
+		return;
+	}
+	auto &session = item->history()->session();
+	auto &manager = Core::App().downloadManager();
+	if (const auto state = manager.loadingExternalState(document());
+		state && !state->done) {
+		manager.cancelWithConfirmationByDocument(document());
+		return;
+	}
+	BotUse::DownloadOrFallback(
+		&session,
+		context(),
+		File::DefaultDownloadPath(&session));
+}
+
 DocumentCancelClickHandler::DocumentCancelClickHandler(
 	not_null<DocumentData*> document,
 	Fn<void(FullMsgId)> &&callback,
@@ -531,7 +550,9 @@ void DocumentCancelClickHandler::onClickImpl() const {
 		// Ask before cancelling an in-progress download, so an accidental
 		// tap on the X (the progress circle in the chat bubble) doesn't
 		// silently drop it.
-		Core::App().downloadManager().cancelWithConfirmation(item);
+		if (!Core::App().downloadManager().cancelExternalWithConfirmation(data)) {
+			Core::App().downloadManager().cancelWithConfirmation(item);
+		}
 	} else {
 		data->cancel();
 	}

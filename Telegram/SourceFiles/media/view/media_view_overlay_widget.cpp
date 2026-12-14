@@ -1,4 +1,4 @@
-﻿/*
+/*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
 
@@ -91,6 +91,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document_resolver.h"
 #include "data/data_file_click_handler.h"
 #include "data/data_download_manager.h"
+#include "bot_use/bot_use_sending.h"
+#include "bot_use/bot_use_manager.h"
 #include "data/data_file_hash.h"
 #include "data/data_poll.h"
 #include "window/themes/window_theme_preview.h"
@@ -677,6 +679,7 @@ OverlayWidget::OverlayWidget()
 , _layerBg(std::make_unique<Ui::LayerManager>(_body))
 , _docDownload(_body, tr::lng_media_download(tr::now), st::mediaviewFileLink)
 , _docSaveAs(_body, tr::lng_mediaview_save_as(tr::now), st::mediaviewFileLink)
+, _docSaveAsViaBot(_body, tr::lng_bot_use_save_as_via_bot(tr::now), st::mediaviewFileLink)
 , _docCancel(_body, tr::lng_cancel(tr::now), st::mediaviewFileLink)
 , _radial([=](crl::time now) { return radialAnimationCallback(now); })
 , _lastAction(-st::mediaviewDeltaFromLastAction, -st::mediaviewDeltaFromLastAction)
@@ -995,6 +998,7 @@ OverlayWidget::OverlayWidget()
 
 	_docDownload->addClickHandler([=] { downloadMedia(); });
 	_docSaveAs->addClickHandler([=] { saveAs(); });
+	_docSaveAsViaBot->addClickHandler([=] { saveAsViaBot(); });
 	_docCancel->addClickHandler([=] { saveCancel(); });
 
 	_dropdown->setHiddenCallback([this] { dropdownHidden(); });
@@ -1762,6 +1766,7 @@ void OverlayWidget::updateControls() {
 		if (_document->loading()) {
 			_docDownload->hide();
 			_docSaveAs->hide();
+			_docSaveAsViaBot->hide();
 			_docCancel->moveToLeft(_docRect.x() + 2 * st::mediaviewFilePadding + st::mediaviewFileIconSize, _docRect.y() + st::mediaviewFilePadding + st::mediaviewFileLinksTop);
 			_docCancel->show();
 		} else {
@@ -1769,12 +1774,28 @@ void OverlayWidget::updateControls() {
 				_docDownload->hide();
 				_docSaveAs->moveToLeft(_docRect.x() + 2 * st::mediaviewFilePadding + st::mediaviewFileIconSize, _docRect.y() + st::mediaviewFilePadding + st::mediaviewFileLinksTop);
 				_docSaveAs->show();
+				if (_session->domain().botUse().hasUsableBot()) {
+					_docSaveAsViaBot->moveToLeft(
+						_docSaveAs->x() + _docSaveAs->width() + st::mediaviewFilePadding,
+						_docSaveAs->y());
+					_docSaveAsViaBot->show();
+				} else {
+					_docSaveAsViaBot->hide();
+				}
 				_docCancel->hide();
 			} else {
 				_docDownload->moveToLeft(_docRect.x() + 2 * st::mediaviewFilePadding + st::mediaviewFileIconSize, _docRect.y() + st::mediaviewFilePadding + st::mediaviewFileLinksTop);
 				_docDownload->show();
 				_docSaveAs->moveToLeft(_docRect.x() + 2.5 * st::mediaviewFilePadding + st::mediaviewFileIconSize + _docDownload->width(), _docRect.y() + st::mediaviewFilePadding + st::mediaviewFileLinksTop);
 				_docSaveAs->show();
+				if (_session->domain().botUse().hasUsableBot()) {
+					_docSaveAsViaBot->moveToLeft(
+						_docSaveAs->x() + _docSaveAs->width() + st::mediaviewFilePadding,
+						_docSaveAs->y());
+					_docSaveAsViaBot->show();
+				} else {
+					_docSaveAsViaBot->hide();
+				}
 				_docCancel->hide();
 			}
 		}
@@ -1787,6 +1808,7 @@ void OverlayWidget::updateControls() {
 			st::mediaviewFileIconSize);
 		_docDownload->hide();
 		_docSaveAs->hide();
+		_docSaveAsViaBot->hide();
 		_docCancel->hide();
 	}
 	radialStart();
@@ -2444,6 +2466,14 @@ void OverlayWidget::fillContextMenuActions(
 			(saveControlLocked()
 				? &st::mediaMenuIconDownloadLocked
 				: &st::mediaMenuIconDownload));
+			if (!hasCopyMediaRestriction(true)
+				&& _session
+				&& _session->domain().botUse().hasUsableBot()) {
+				addAction(
+					tr::lng_bot_use_save_as_via_bot(tr::now),
+					[=] { saveAsViaBot(); },
+					&st::mediaMenuIconDownload);
+			}
 	}
 
 	if (const auto overviewType = computeOverviewType()) {
@@ -3355,6 +3385,29 @@ void OverlayWidget::notifyFileDialogShown(bool shown) {
 	_helper->notifyFileDialogShown(shown);
 }
 
+void OverlayWidget::saveAsViaBot() {
+	if (!_message || showCopyMediaRestriction(true)) {
+		return;
+	}
+	const auto id = _message->fullId();
+	FileDialog::GetFolder(
+		_widget.get(),
+		tr::lng_download_path_choose(tr::now),
+		QString(),
+		[weak = base::make_weak(_session), id](const QString &result) {
+			if (result.isEmpty()) {
+				return;
+			}
+			const auto strong = weak.get();
+			if (!strong) {
+				return;
+			}
+			const auto folder = result.endsWith('/')
+				? result
+				: (result + '/');
+			BotUse::DownloadOrFallback(strong, id, folder, 0, {}, false);
+		});
+}
 void OverlayWidget::saveAs() {
 	if (showCopyMediaRestriction(true)) {
 		return;

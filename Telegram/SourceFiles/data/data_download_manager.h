@@ -108,6 +108,7 @@ struct DownloadingId {
 	DownloadDate started = 0;
 	QString path;
 	Fn<void()> externalCancel;
+	Fn<void(bool)> externalPause;
 	int64 ready = 0;
 	int64 total = 0;
 	bool hiddenByView = false;
@@ -153,14 +154,22 @@ public:
 		int64 ready = 0;
 		int64 total = 0;
 		bool done = false;
+		bool paused = false;
 	};
+	[[nodiscard]] FullMsgId externalSourceId(
+		not_null<const HistoryItem*> item) const;
 	[[nodiscard]] not_null<HistoryItem*> generateExternalItem(
 		not_null<DocumentData*> document);
+	[[nodiscard]] not_null<HistoryItem*> generateExternalItem(
+		not_null<DocumentData*> document,
+		not_null<HistoryItem*> source);
 	void addLoadingExternal(
 		DownloadObject object,
 		const QString &path,
 		int64 total,
-		Fn<void()> cancel);
+		Fn<void()> cancel,
+		uint64 batchId = 0,
+		Fn<void(bool)> pause = {});
 	void updateLoadingExternal(
 		not_null<const HistoryItem*> item,
 		int64 ready,
@@ -168,7 +177,13 @@ public:
 	[[nodiscard]] auto loadingExternalState(
 		not_null<const HistoryItem*> item)
 	-> std::optional<ExternalLoadingState>;
+	[[nodiscard]] auto loadingExternalState(
+		not_null<DocumentData*> document)
+	-> std::optional<ExternalLoadingState>;
 	void cancelLoadingExternal(not_null<const HistoryItem*> item);
+	void setLoadingExternalPaused(
+		not_null<const HistoryItem*> item,
+		bool paused);
 	void finishLoadingExternal(
 		not_null<const HistoryItem*> item,
 		const QString &path);
@@ -198,6 +213,9 @@ public:
 	// route through this instead of calling cancel() directly, so a stray
 	// click can't silently drop a download.
 	void cancelWithConfirmation(not_null<const HistoryItem*> item);
+	bool cancelWithConfirmationByDocument(
+		not_null<DocumentData*> document);
+	bool cancelExternalWithConfirmation(not_null<DocumentData*> document);
 	void pauseAll();
 	void pauseAll(not_null<Main::Session*> session);
 	void resumeAll();
@@ -217,6 +235,10 @@ public:
 	[[nodiscard]] rpl::producer<> loadedResolveDone() const;
 
 	[[nodiscard]] int dlResumeCount() const;
+	[[nodiscard]] bool isDownloadedByItem(
+		not_null<const HistoryItem*> item) const;
+	[[nodiscard]] QString downloadedPathForDocument(
+		not_null<DocumentData*> document) const;
 	void startAllResumeDownloads();
 	void deferAllResumeDownloads();
 	void cancelAllResumeDownloads();
@@ -407,6 +429,7 @@ private:
 	base::flat_set<not_null<const HistoryItem*>> _loadingDone;
 	base::flat_set<not_null<const HistoryItem*>> _loaded;
 	base::flat_set<not_null<HistoryItem*>> _generated;
+	base::flat_map<HistoryItem*, FullMsgId> _generatedSource;
 	base::flat_set<not_null<DocumentData*>> _generatedDocuments;
 
 	TimeId _lastStartedBase = 0;

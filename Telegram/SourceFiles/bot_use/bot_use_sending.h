@@ -6,6 +6,10 @@ class History;
 class HistoryItem;
 class DocumentData;
 class PhotoData;
+struct DownloadBatch;
+namespace Window {
+class SessionController;
+} // namespace Window
 namespace Main {
 class Session;
 } // namespace Main
@@ -29,6 +33,16 @@ bool RecordRichDedupDestination(
 	PeerId peer,
 	MsgId msgId);
 void RemoveRichDedupPending(uint64 id, bool photo);
+void SaveViaBot(
+	not_null<Window::SessionController*> controller,
+	FullMsgId id);
+void DownloadOrFallback(
+	not_null<Main::Session*> session,
+	FullMsgId id,
+	const QString &folder,
+	uint64 batchId = 0,
+	std::shared_ptr<DownloadBatch> batch = {},
+	bool applySubfolder = true);
 [[nodiscard]] BotId EditBot(not_null<HistoryItem*> item);
 [[nodiscard]] BotId DeleteBot(not_null<HistoryItem*> item);
 [[nodiscard]] bool CanEditAs(not_null<HistoryItem*> item, BotId bot);

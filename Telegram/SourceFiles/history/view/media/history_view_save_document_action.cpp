@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/media/history_view_save_document_action.h"
 
 #include "base/call_delayed.h"
+#include "bot_use/bot_use_manager.h"
+#include "bot_use/bot_use_sending.h"
 #include "data/data_document.h"
 #include "data/data_file_click_handler.h"
 #include "data/data_file_origin.h"
@@ -19,6 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -62,6 +66,11 @@ void AddSaveDocumentAction(
 			? tr::lng_context_save_image(tr::now)
 			: tr::lng_context_save_file(tr::now);
 		addAction(text, saveAs, &st::menuIconDownload);
+		if (controller->session().domain().botUse().hasUsableBot()) {
+			addAction(tr::lng_bot_use_save_as_via_bot(tr::now), [=] {
+				BotUse::SaveViaBot(controller, contextId);
+			}, &st::menuIconDownload);
+		}
 		return;
 	}
 	const auto fill = [&](not_null<Ui::PopupMenu*> menu) {

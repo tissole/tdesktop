@@ -176,11 +176,13 @@ private:
 	bool _purchasedPriceTag : 1 = false;
 	mutable int _selectedCaptionIndex = -1;
 
+	[[nodiscard]] int partRowCount(int index) const;
+
 	void drawMessageIdInfo(
 		Painter &p,
 		const PaintContext &context,
 		const QRect &itemGeometry,
-		not_null<HistoryItem*> item) const;
+		not_null<HistoryItem*> item, int rightShift = 0, int badgeSize = 31, bool compact = false) const;
 
 	void drawLastItemInfo(
 		Painter &p,

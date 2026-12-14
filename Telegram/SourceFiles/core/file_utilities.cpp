@@ -410,16 +410,16 @@ QString PhotoVideoAudioFilesFilter() {
 	return u"Image, Video and Audio Files (*"_q
 		+ Ui::ImageExtensions().join(u" *"_q)
 		+ u" *.mp4 *.mov *.m4v *.webm"_q
-		+ u" *.mp3 *.m4a *.aac *.ogg *.flac *.opus *.oga)"_q;
+		+ u" *.aac *.ac3 *.ac4 *.aff *.aif *.aifc *.aiff *.alac *.ape *.au *.caf *.dsf *.dff *.dts *.flac *.mp3 *.m4a *.m4b *.ogg *.oga *.opus *.pcm *.wav *.wma)"_q;
 }
 
 QString AudioFilesFilter() {
-	return u"Audio Files (*.mp3 *.m4a *.aac *.ogg *.flac *.opus *.oga);;"_q
+	return u"Audio Files (*.aac *.ac3 *.ac4 *.aff *.aif *.aifc *.aiff *.alac *.ape *.au *.caf *.dsf *.dff *.dts *.flac *.mp3 *.m4a *.m4b *.ogg *.oga *.opus *.pcm *.wav *.wma);;"_q
 		+ AllFilesFilter();
 }
 
 QString MusicFilesFilter() {
-	return u"Audio files (*.mp3 *.m4a *.flac *.ogg *.wav *.aac *.opus);;"_q
+	return u"Audio files (*.aac *.ac3 *.ac4 *.aff *.aif *.aifc *.aiff *.alac *.ape *.au *.caf *.dsf *.dff *.dts *.flac *.mp3 *.m4a *.m4b *.ogg *.oga *.opus *.pcm *.wav *.wma);;"_q
 		+ AllFilesFilter();
 }
 

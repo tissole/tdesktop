@@ -52,6 +52,12 @@ const DescriptorList &DescriptorData() {
 			"allow_reply_and_repeat_bots",
 			&tr::lng_bot_use_allow_reply_and_repeat_bots,
 			"bot-use/allow-reply-and-repeat-bots"),
+		Bool(
+			OptionId::RotateDownloadsOnFlood,
+			"rotate_downloads_on_flood",
+			&tr::lng_bot_use_rotate_downloads_on_flood,
+			"bot-use/rotate-downloads-on-flood",
+			true),
 	};
 	return result;
 }
@@ -218,7 +224,7 @@ bool Registry::deserialize(const QByteArray &data) {
 			unknown.insert(std::move(key), std::move(encoded));
 		}
 	}
-	if (!stream.atEnd() || stream.status() != QDataStream::Ok) {
+	if (stream.status() != QDataStream::Ok) {
 		return false;
 	}
 	_values = std::move(values);

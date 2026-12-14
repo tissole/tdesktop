@@ -14,17 +14,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_response.h"
 #include "main/main_session.h"
 #include "data/data_session.h"
+#include "data/data_user.h"
 #include "data/data_document.h"
 #include "apiwrap.h"
 #include "base/openssl_help.h"
 #include "settings.h"
+#include "core/enhanced_settings.h"
+#include <algorithm>
 
 namespace Storage {
 namespace {
 
 constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
 constexpr auto kStartSessionsCount = 1;
-constexpr auto kMaxSessionsCount = 8;
 constexpr auto kMaxTrackedSessionRemoves = 64;
 constexpr auto kRetryAddSessionTimeout = 8 * crl::time(1000);
 constexpr auto kRetryAddSessionSuccesses = 3;
@@ -40,11 +42,14 @@ QSet<uint64> g_failedAudioAlbumThumbs;
 // while capping 1MB-part windows (2MB -> 4MB per session, max 32MB total)
 // so large file downloads stay fast without unbounded RAM growth.
 [[nodiscard]] int StartWaitedInSession() {
-	return std::max(4 * kDefaultDownloadPartSize, 2 * DownloadPartSize());
+	return 2 * DownloadPartSize();
 }
 
 [[nodiscard]] int MaxWaitedInSession() {
-	return std::max(16 * kDefaultDownloadPartSize, 4 * DownloadPartSize());
+	return 2 * DownloadPartSize();
+}
+[[nodiscard]] int MaxSessionsCount() {
+	return std::clamp(cNetDownloadRequestsLimit(), 1, MTP::kMaxMediaDcCount);
 }
 
 // Each (session remove by timeouts) we wait for time:
@@ -112,13 +117,19 @@ auto DownloadManagerMtproto::Queue::nextTask(bool onlyHighestPriority) const
 	const auto till = (onlyHighestPriority && highestPriority > 0)
 		? ranges::find_if(_tasks, notHighestPriority)
 		: end(_tasks);
-	const auto readyToRequest = [&](const Enqueued &enqueued) {
-		return enqueued.task->readyToRequest();
-	};
-	const auto first = ranges::find_if(
-		ranges::make_subrange(begin(_tasks), till),
-		readyToRequest);
-	return (first != till) ? first->task.get() : nullptr;
+	const auto size = till - begin(_tasks);
+	if (!size) {
+		return nullptr;
+	}
+	const auto start = _rrIndex % size;
+	for (auto n = std::ptrdiff_t(0); n != size; ++n) {
+		const auto i = (start + n) % size;
+		if (_tasks[i].task->readyToRequest()) {
+			_rrIndex = i + 1;
+			return _tasks[i].task.get();
+		}
+	}
+	return nullptr;
 }
 
 void DownloadManagerMtproto::Queue::removeSession(int index) {
@@ -138,7 +149,8 @@ DownloadManagerMtproto::DcBalanceData::DcBalanceData()
 DownloadManagerMtproto::DownloadManagerMtproto(not_null<ApiWrap*> api)
 : _api(api)
 , _resetGenerationTimer([=] { resetGeneration(); })
-, _killSessionsTimer([=] { killSessions(); }) {
+, _killSessionsTimer([=] { killSessions(); })
+, _pacingTimer([=] { _pacingWakeAt = 0; checkSendNext(); }) {
 	_api->instance().restartsByTimeout(
 	) | rpl::filter([](MTP::ShiftedDcId shiftedDcId) {
 		return MTP::isDownloadDcId(shiftedDcId);
@@ -196,10 +208,104 @@ void DownloadManagerMtproto::checkSendNextAfterSuccess(MTP::DcId dcId) {
 }
 
 bool DownloadManagerMtproto::trySendNextPart(MTP::DcId dcId, Queue &queue) {
-	const auto &balanceData = _balanceData[dcId];
+	auto &balanceData = _balanceData[dcId];
 	const auto &sessions = balanceData.sessions;
 	const auto partSize = DownloadPartSize();
 	const auto maxWaited = MaxWaitedInSession();
+	if (!isPremiumAccount()) {
+		const auto now = crl::now();
+		if (!balanceData.floodRate) {
+			const auto learnedRate = NetDownloadDcLearnedRateBytes(dcId);
+			balanceData.floodRate = learnedRate > 0
+				? std::clamp(float64(learnedRate) / partSize, 1.0, 10.0)
+				: 5.0;
+			balanceData.floodCeiling = balanceData.floodRate;
+			balanceData.nextBurstAt = now + crl::time(5000)
+				+ crl::time(((dcId - 1) % 4) * 1250);
+		}
+		if (balanceData.burstGraceUntil
+			&& now >= balanceData.burstGraceUntil) {
+			const auto burstClean = !balanceData.pacingLastFlood
+				|| balanceData.pacingLastFlood < balanceData.burstStart;
+			if (burstClean && !balanceData.floodSeen) {
+				balanceData.floodCeiling = std::min(
+					balanceData.floodCeiling + 1.0,
+					10.0);
+			} else if (burstClean
+				&& ++balanceData.burstCleanStreak >= 3) {
+				balanceData.burstCleanStreak = 0;
+				balanceData.floodCeiling = std::min(
+					balanceData.floodCeiling + 1.0,
+					10.0);
+				SetNetDownloadDcLearnedRate(
+					dcId,
+					int(balanceData.floodCeiling * partSize));
+				EnhancedSettings::Write();
+			}
+			balanceData.burstGraceUntil = 0;
+		}
+		if (!balanceData.burstUntil
+			&& now >= balanceData.nextBurstAt
+			&& (!balanceData.pacingLastFlood
+				|| now - balanceData.pacingLastFlood
+					> crl::time(15000))) {
+			balanceData.burstUntil = now + crl::time(3000);
+			balanceData.burstStart = now;
+			balanceData.burstGraceUntil = now + crl::time(20000);
+			balanceData.nextBurstAt = now + crl::time(20000);
+		}
+		if (balanceData.burstUntil && now >= balanceData.burstUntil) {
+			balanceData.burstUntil = 0;
+		}
+		balanceData.floodRate = (balanceData.burstUntil
+			&& now < balanceData.burstUntil)
+			? std::min(balanceData.floodCeiling + 1.0, 10.0)
+			: balanceData.floodCeiling;
+		if (!_aggCeiling) {
+			_aggCeiling = 12.0;
+			_aggNextBurstAt = now + crl::time(10000);
+		}
+		if (_aggBurstGraceUntil && now >= _aggBurstGraceUntil) {
+			if (!_aggLastFlood || _aggLastFlood < _aggBurstStart) {
+				_aggCeiling = std::min(_aggCeiling + 1.0, 12.0);
+			}
+			_aggBurstGraceUntil = 0;
+		}
+		if (!_aggBurstUntil
+			&& now >= _aggNextBurstAt
+			&& (!_aggLastFlood
+				|| now - _aggLastFlood > crl::time(15000))) {
+			_aggBurstUntil = now + crl::time(5000);
+			_aggBurstStart = now;
+			_aggBurstGraceUntil = now + crl::time(15000);
+			_aggNextBurstAt = now + crl::time(20000);
+		}
+		if (_aggBurstUntil && now >= _aggBurstUntil) {
+			_aggBurstUntil = 0;
+		}
+		_aggRate = (_aggBurstUntil && now < _aggBurstUntil)
+			? std::min(_aggCeiling + 4.0, 16.0)
+			: _aggCeiling;
+		if (now < _aggNextAllowedAt) {
+			if (!_pacingWakeAt || _aggNextAllowedAt < _pacingWakeAt) {
+				_pacingWakeAt = _aggNextAllowedAt;
+				_pacingTimer.callOnce(std::max<crl::time>(
+					1,
+					_aggNextAllowedAt - now));
+			}
+			return false;
+		}
+		if (now < balanceData.nextPartAllowedAt) {
+			if (!_pacingWakeAt
+				|| balanceData.nextPartAllowedAt < _pacingWakeAt) {
+				_pacingWakeAt = balanceData.nextPartAllowedAt;
+				_pacingTimer.callOnce(std::max<crl::time>(
+					1,
+					balanceData.nextPartAllowedAt - now));
+			}
+			return false;
+		}
+	}
 	const auto bestIndex = [&] {
 		const auto proj = [maxWaited](const DcSessionBalanceData &data) {
 			return (data.requested < data.maxWaitedAmount)
@@ -212,10 +318,32 @@ bool DownloadManagerMtproto::trySendNextPart(MTP::DcId dcId, Queue &queue) {
 			: -1;
 	}();
 	if (bestIndex < 0) {
+		const auto onlyHighestPriority = (balanceData.totalRequested > 0);
+		const auto now = crl::now();
+		const auto backoff = balanceData.lastSessionRemove
+			&& now < balanceData.lastSessionRemove
+				+ (balanceData.sessionRemoveTimes + 1) * kRetryAddSessionTimeout;
+		if (!backoff
+			&& int(balanceData.sessions.size())
+				< (isPremiumAccount() ? MaxSessionsCount() : 4)
+			&& queue.nextTask(onlyHighestPriority)) {
+			balanceData.sessions.emplace_back();
+			DEBUG_LOG(("Download (%1,%2) adding, now sessions: %3"
+				).arg(dcId
+				).arg(balanceData.sessions.size() - 1
+				).arg(balanceData.sessions.size()));
+			return true;
+		}
 		return false;
 	}
 	const auto onlyHighestPriority = (balanceData.totalRequested > 0);
 	if (const auto task = queue.nextTask(onlyHighestPriority)) {
+		if (!isPremiumAccount()) {
+			balanceData.nextPartAllowedAt = crl::now()
+				+ std::max<crl::time>(1, crl::time(1000.0 / balanceData.floodRate));
+			_aggNextAllowedAt = crl::now()
+				+ std::max<crl::time>(1, crl::time(1000.0 / _aggRate));
+		}
 		task->loadPart(bestIndex);
 		return true;
 	}
@@ -274,7 +402,8 @@ void DownloadManagerMtproto::requestSucceeded(
 		return;
 	}
 
-	if (duration >= kBadRequestDurationThreshold) {
+	if (duration >= kBadRequestDurationThreshold
+		&& !(dc.lastFlood && dc.lastFlood >= timeAtRequestStart)) {
 		DEBUG_LOG(("Duration too large, signaling time out."));
 		crl::on_main(this, [=] {
 			sessionTimedOut(dcId, index);
@@ -292,33 +421,8 @@ void DownloadManagerMtproto::requestSucceeded(
 			).arg(data.maxWaitedAmount));
 	}
 	data.successes = std::min(data.successes + 1, kMaxTrackedSuccesses);
-	const auto notEnough = ranges::any_of(
-		dc.sessions,
-		_1 < (dc.sessionRemoveTimes + 1) * kRetryAddSessionSuccesses,
-		&DcSessionBalanceData::successes);
-	if (notEnough) {
-		return;
-	}
-	for (auto &session : dc.sessions) {
-		session.successes = 0;
-	}
-	if (dc.timeouts > 0) {
-		--dc.timeouts;
-		return;
-	} else if (dc.sessions.size() == kMaxSessionsCount) {
-		return;
-	}
-	const auto now = crl::now();
-	const auto delay = (dc.sessionRemoveTimes + 1) * kRetryAddSessionTimeout;
-	if (dc.lastSessionRemove && now < dc.lastSessionRemove + delay) {
-		return;
-	}
-	dc.sessions.emplace_back();
-	DEBUG_LOG(("Download (%1,%2) adding, now sessions: %3"
-		).arg(dcId
-		).arg(dc.sessions.size() - 1
-		).arg(dc.sessions.size()));
 }
+
 
 int DownloadManagerMtproto::chooseSessionIndex(MTP::DcId dcId) const {
 	const auto i = _balanceData.find(dcId);
@@ -352,6 +456,75 @@ void DownloadManagerMtproto::sessionTimedOut(MTP::DcId dcId, int index) {
 	removeSession(dcId);
 }
 
+bool DownloadManagerMtproto::isPremiumAccount() const {
+	return _api->session().user()->isPremium();
+}
+
+void DownloadManagerMtproto::sessionFlooded(MTP::DcId dcId, crl::time wait) {
+	if (isPremiumAccount()) {
+		return;
+	}
+	const auto i = _balanceData.find(dcId);
+	if (i == _balanceData.end()) {
+		return;
+	}
+	auto &dc = i->second;
+	const auto now = crl::now();
+	const auto gap = dc.pacingLastFlood
+		? now - dc.pacingLastFlood
+		: crl::time(0);
+	const auto sameBurst = dc.pacingLastFlood && gap < crl::time(1000);
+	if (!sameBurst) {
+		if (!dc.floodRate) {
+			dc.floodRate = 10.0;
+		}
+		if (!dc.floodCeiling) {
+			dc.floodCeiling = 10.0;
+		}
+		dc.floodCeiling = std::max(1.0, dc.floodCeiling - 1.0);
+		dc.floodRate = dc.floodCeiling;
+		SetNetDownloadDcLearnedRate(
+			dcId,
+			int(dc.floodCeiling * DownloadPartSize()));
+		EnhancedSettings::Write();
+		dc.burstUntil = 0;
+		dc.burstCleanStreak = 0;
+		dc.burstGraceUntil = 0;
+		dc.nextBurstAt = now + crl::time(15000);
+		dc.floodSeen = true;
+	}
+	const auto aggGap = _aggLastFlood
+		? now - _aggLastFlood
+		: crl::time(0);
+	const auto aggSameBurst = _aggLastFlood
+		&& aggGap < crl::time(5000);
+	if (!aggSameBurst) {
+		if (!_aggCeiling) {
+			_aggCeiling = 12.0;
+		}
+		_aggCeiling = std::max(1.0, _aggCeiling - 1.0);
+		_aggRate = _aggCeiling;
+		_aggBurstUntil = 0;
+		_aggBurstGraceUntil = 0;
+		_aggNextBurstAt = now + crl::time(15000);
+		SetNetDownloadLearnedRate(int(_aggCeiling * DownloadPartSize()));
+		EnhancedSettings::Write();
+	}
+	_aggLastFlood = now;
+	dc.pacingLastFlood = now;
+	dc.lastFlood = now;
+	dc.floodSuppressUntil = std::max(
+		dc.floodSuppressUntil,
+		now + wait + crl::time(2000));
+	if (!sameBurst) {
+		DEBUG_LOG(("Download (%1) flood wait %2 ms, sessions: %3, suppress %4 ms."
+			).arg(dcId
+			).arg(wait
+			).arg(dc.sessions.size()
+			).arg(dc.floodSuppressUntil - now));
+	}
+}
+
 void DownloadManagerMtproto::removeSession(MTP::DcId dcId) {
 	auto &dc = _balanceData[dcId];
 	Assert(dc.sessions.size() > kStartSessionsCount);
@@ -372,7 +545,7 @@ void DownloadManagerMtproto::removeSession(MTP::DcId dcId) {
 	auto &session = dc.sessions.back();
 
 	// Make sure we don't send anything to that session while redirecting.
-	const auto sentinel = MaxWaitedInSession() * kMaxSessionsCount;
+	const auto sentinel = MaxWaitedInSession() * MaxSessionsCount();
 	session.requested += sentinel;
 	queue.removeSession(index);
 	Assert(session.requested == sentinel);
@@ -899,6 +1072,12 @@ void DownloadMtprotoTask::subscribeToNonPremiumLimit() {
 			}
 		}
 	}, _nonPremiumLimitSubscription);
+	_owner->api().instance().floodDelayedRequests(
+	) | rpl::on_next([=](mtpRequestId id) {
+		if (_sentRequests.contains(id)) {
+			_owner->sessionFlooded(dcId(), crl::time(5000));
+		}
+	}, _nonPremiumLimitSubscription);
 }
 
 auto DownloadMtprotoTask::finishSentRequest(
@@ -1019,6 +1198,16 @@ bool DownloadMtprotoTask::partFailed(
 		if (const auto *audio = std::get_if<AudioAlbumThumbLocation>(&_location.data)) {
 			g_failedAudioAlbumThumbs.insert(audio->documentId);
 		}
+	}
+	const auto floodType = error.type();
+	auto floodWait = crl::time(0);
+	for (const auto &prefix : { u"FLOOD_WAIT_"_q, u"FLOOD_PREMIUM_WAIT_"_q }) {
+		if (floodType.startsWith(prefix)) {
+			floodWait = crl::time(floodType.mid(prefix.size()).toInt()) * 1000;
+		}
+	}
+	if (floodWait) {
+		_owner->sessionFlooded(dcId(), floodWait);
 	}
 	cancelOnFail();
 	return true;

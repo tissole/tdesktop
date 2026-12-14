@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lottie/lottie_icon.h"
 #include "storage/localstorage.h"
 #include "main/main_session.h"
+#include "main/main_domain.h"
 #include "media/player/media_player_float.h" // Media::Player::RoundPainter.
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_instance.h"
@@ -40,6 +41,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "core/application.h"
+#include "data/data_download_manager.h"
+#include "bot_use/bot_use_manager.h"
 #include "data/data_document_resolver.h"
 #include "data/data_file_click_handler.h"
 #include "api/api_transcribes.h"
@@ -429,6 +433,9 @@ Document::Document(
 
 	setStatusSize(Ui::FileStatusSizeReady);
 	_wasUploading = _data->uploading();
+	_botDownloadl = std::make_shared<DocumentBotDownloadClickHandler>(
+		_data,
+		_realParent->fullId());
 }
 
 Document::~Document() {
@@ -438,19 +445,80 @@ Document::~Document() {
 	}
 }
 
+namespace {
+
+[[nodiscard]] auto ExternalLoading(not_null<DocumentData*> document)
+-> std::optional<Data::DownloadManager::ExternalLoadingState> {
+	return Core::App().downloadManager().loadingExternalState(document);
+}
+
+} // namespace
+
+ClickHandlerPtr Document::botDownloadLink() const {
+	return _botDownloadl;
+}
+
+bool Document::botDownloadActive() const {
+	return ExternalLoading(_data).has_value();
+}
+
+bool Document::showBotButton() const {
+	if (_data->isVideoMessage()
+		|| _data->isVoiceMessage()
+		|| _transcribedRound
+		|| _parent->context() == Context::MediaEditor
+		|| _data->loading()
+		|| _data->uploading()
+		|| _data->isNull()
+		|| dataLoaded()) {
+		return false;
+	}
+	return _realParent->history()->session().domain().botUse().hasUsableBot();
+}
+
+QRect Document::botButtonRect(int width, int statustop) const {
+	const auto size = st::historyAudioDownloadSize;
+	const auto right = width - st::msgDateImgDelta;
+	return style::rtlrect(
+		right - size,
+		statustop + (st::normalFont->height - size) / 2,
+		size,
+		size,
+		width);
+}
+
+bool Document::dataPaused() const {
+	if (const auto external = ExternalLoading(_data)) {
+		return external->paused;
+	}
+	return _data->downloadPaused() || File::dataPaused();
+}
+
 float64 Document::dataProgress() const {
+	if (const auto external = ExternalLoading(_data)) {
+		return (external->total > 0)
+			? std::clamp(
+				external->ready / float64(external->total),
+				0.,
+				1.)
+			: 0.;
+	}
 	ensureDataMediaCreated();
 	return _dataMedia->progress();
 }
 
 bool Document::dataFinished() const {
-	return !_data->loading()
+	return !ExternalLoading(_data) && !_data->loading()
 		&& (!_data->uploading() || _data->waitingForAlbum());
 }
 
 bool Document::dataLoaded() const {
+	if (ExternalLoading(_data)) {
+		return false;
+	}
 	ensureDataMediaCreated();
-	return _dataMedia->loaded();
+	return _dataMedia->loaded()
+		|| Core::App().downloadManager().isDownloadedByItem(_realParent);
 }
 
 void Document::createComponents() {
@@ -631,6 +699,9 @@ QSize Document::countOptimalSize() {
 		}
 		customInfoWidth += font->width(dateText + msgIdText);
 		customInfoWidth += st::msgDateImgDelta;
+		if (showBotButton()) {
+			customInfoWidth += st::historyAudioDownloadSize + st::msgDateSpace;
+		}
 	}
 
 	if (thumbed) {
@@ -812,7 +883,12 @@ void Document::draw(
 			_dataMedia->automaticLoad(_realParent->fullId(), _realParent);
 		}
 	}
-	bool loaded = dataLoaded(), displayLoading = _data->displayLoading();
+	bool loaded = dataLoaded();
+	const auto externalState = ExternalLoading(_data);
+	const auto externalLoading = externalState.has_value();
+	const auto botActive = externalLoading && !_data->loading() && !_data->uploading();
+	const auto displayLoading = _data->displayLoading()
+		|| externalLoading;
 	const auto sti = context.imageStyle();
 	const auto stm = context.messageStyle();
 
@@ -871,6 +947,7 @@ void Document::draw(
 		}
 
 		if (!mediaEditor
+			&& !botActive
 			&& (radial
 				|| (!loaded && !_data->loading())
 				|| _data->waitingForAlbum())) {
@@ -906,7 +983,7 @@ void Document::draw(
 		}
 
 		if (_data->status != FileUploadFailed && !mediaEditor) {
-			const auto &lnk = (_data->loading() || _data->uploading())
+			const auto &lnk = (_data->loading() || _data->uploading() || externalLoading)
 				? thumbed->linkcancell
 				: dataLoaded()
 				? thumbed->linkopenwithl
@@ -994,9 +1071,13 @@ void Document::draw(
 				return _data->isSongWithCover()
 					? sti->historyFileThumbCancel
 					: stm->historyFileCancel;
+			} else if (botActive && !loaded && !_dataMedia->canBePlayed()) {
+				return _data->isSongWithCover()
+					? sti->historyFileThumbCancel
+					: stm->historyFileDocument;
 			} else if (!mediaEditor
 				&& !cornerDownload
-				&& _data->loading()) {
+				&& (_data->loading() || externalLoading)) {
 				return _data->isSongWithCover()
 					? sti->historyFileThumbCancel
 					: stm->historyFileCancel;
@@ -1051,7 +1132,7 @@ void Document::draw(
 				icon.paintInCenter(q, inner);
 			}
 
-			if (radial && !cornerDownload && !mediaEditor) {
+			if (radial && !cornerDownload && !mediaEditor && !botActive) {
 				QRect rinner(inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine)));
 				_animation->radial.draw(q, rinner, st::msgFileRadialLine, stm->historyFileRadialFg);
 			}
@@ -1230,10 +1311,14 @@ void Document::draw(
 		const int editedW = edited ? font->width(QString::fromUtf8("✏️")) : 0;
 		const int timeIdW = font->width(dateText + msgIdText);
 
+		const auto showBot = showBotButton();
+		const auto botRect = showBot ? botButtonRect(width, statustop) : QRect();
+
 		int totalW = 0;
 		if (viewsW > 0) totalW += viewsW + textGap;
 		if (editedW > 0) totalW += editedW + textGap;
 		totalW += timeIdW;
+		if (showBot) totalW += botRect.width() + st::msgDateSpace;
 
 		// Calculate Position (Right Edge - same as Column Album)
 		int infoX = width - totalW - st::msgDateImgDelta;
@@ -1246,7 +1331,6 @@ void Document::draw(
 		}
 
 		const auto baseY = statustop + st::normalFont->ascent;
-
 		// Draw Views
 		if (viewsW > 0) {
 			const auto &icon = stm->historyViewsIcon;
@@ -1267,6 +1351,23 @@ void Document::draw(
 
 		// Draw Date + ID
 		p.drawText(infoX, baseY, dateText + msgIdText);
+		if (showBot) {
+			p.setPen(Qt::NoPen);
+			p.setBrush(stm->msgFileBg);
+			{
+				PainterHighQualityEnabler hq(p);
+				p.drawEllipse(botRect);
+			}
+			if (botActive) {
+				stm->historyAudioCancel.paintInCenter(p, botRect);
+				if (_animation && radial) {
+					const auto rinner = botRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+					_animation->radial.draw(p, rinner, st::historyAudioRadialLine, stm->historyFileRadialFg);
+				}
+			} else {
+				stm->historyAudioDownload.paintInCenter(p, botRect);
+			}
+		}
 	}
 	// ----------------------------------------------------------------
 
@@ -1471,6 +1572,9 @@ void Document::drawCornerDownload(
 		|| !downloadInCorner()) {
 		return;
 	}
+	if (ExternalLoading(_data)) {
+		return;
+	}
 	auto topMinus = isBubbleTop() ? 0 : st::msgFileTopMinus;
 	const auto forcedTop = 2; // Issue 2 & 3 Fix: Force 2px top
 	const auto stm = context.messageStyle();
@@ -1494,7 +1598,8 @@ void Document::drawCornerDownload(
 		PainterHighQualityEnabler hq(p);
 		p.drawEllipse(inner);
 	}
-	const auto &icon = (_data->loading() || _data->uploading())
+	const auto externalLoading = ExternalLoading(_data).has_value();
+	const auto &icon = (_data->loading() || _data->uploading() || externalLoading)
 		? stm->historyAudioCancel
 		: stm->historyAudioDownload;
 	const auto paintContent = [&](QPainter &q) {
@@ -1532,8 +1637,12 @@ TextState Document::cornerDownloadTextState(
 		StateRequest request,
 		LayoutMode mode) const {
 	auto result = TextState(_parent);
+	const auto externalLoading = ExternalLoading(_data).has_value();
 	if (dataLoaded()
 		|| !downloadInCorner()) {
+		return result;
+	}
+	if (externalLoading) {
 		return result;
 	}
 	auto topMinus = isBubbleTop() ? 0 : st::msgFileTopMinus;
@@ -1546,7 +1655,7 @@ TextState Document::cornerDownloadTextState(
 	const auto size = st::historyAudioDownloadSize;
 	const auto inner = style::rtlrect(st.padding.left() + shift, forcedTop - topMinus + shift, size, size, width());
 	if (inner.contains(point)) {
-		result.link = (_data->loading() || _data->uploading())
+		result.link = (_data->loading() || _data->uploading() || externalLoading)
 			? _cancell
 			: _savel;
 	}
@@ -1637,10 +1746,14 @@ TextState Document::textState(
 		const int editedW = edited ? font->width(QString::fromUtf8("✏️")) : 0;
 		const int timeIdW = font->width(dateText + msgIdText);
 
+		const auto showBot = showBotButton();
+		const auto botRect = showBot ? botButtonRect(width, tooltipStatusTop) : QRect();
+
 		int totalW = 0;
 		if (viewsW > 0) totalW += viewsW + textGap;
 		if (editedW > 0) totalW += editedW + textGap;
 		totalW += timeIdW;
+		if (showBot) totalW += botRect.width() + st::msgDateSpace;
 
 		// Calculate Position (Right Edge)
 		int infoX = width - totalW - st::msgDateImgDelta;
@@ -1650,6 +1763,11 @@ TextState Document::textState(
 		int reservedLeft = nameleft + statusW + st::msgDateSpace;
 		if (infoX < reservedLeft) {
 			infoX = reservedLeft;
+		}
+
+		if (showBot && botRect.contains(point)) {
+			result.link = _botDownloadl;
+			return result;
 		}
 
 		// Hit Test Area
@@ -1701,17 +1819,18 @@ TextState Document::textState(
 		}
 	}
 
+		const auto externalLoading = ExternalLoading(_data).has_value();
 	const auto filenameMoused = QRect(nameleft, nametop, namewidth, st::semiboldFont->height).contains(point);
 	_tooltipFilename.setMoused(filenameMoused);
 	if (const auto thumbed = Get<HistoryDocumentThumbed>()) {
-		if ((_data->loading() || _data->uploading()) && rthumb.contains(point)) {
+		if ((_data->loading() || _data->uploading() || externalLoading) && rthumb.contains(point)) {
 			result.link = _cancell;
 			return result;
 		}
 
 		if (_data->status != FileUploadFailed) {
 			if (style::rtlrect(nameleft, linktop, thumbed->linkw, st::semiboldFont->height, width).contains(point)) {
-				result.link = (_data->loading() || _data->uploading())
+				result.link = (_data->loading() || _data->uploading() || externalLoading)
 					? thumbed->linkcancell
 					: dataLoaded()
 					? thumbed->linkopenwithl
@@ -1723,7 +1842,7 @@ TextState Document::textState(
 		if (const auto state = cornerDownloadTextState(point, request, mode); state.link) {
 			return state;
 		}
-		if ((_data->loading() || _data->uploading()) && inner.contains(point) && !downloadInCorner()) {
+		if ((_data->loading() || _data->uploading() || externalLoading) && inner.contains(point) && !downloadInCorner()) {
 			result.link = _cancell;
 			return result;
 		}
@@ -1811,7 +1930,7 @@ TextState Document::textState(
 	const auto till = voice ? (nameleft + namewidth) : width;
 	if (QRect(0, 0, till, painth).contains(point)
 		&& (!_data->loading() || downloadInCorner())
-		&& !_data->uploading()
+		&& (!externalLoading || loaded || _dataMedia->canBePlayed())
 		&& !_data->isNull()) {
 		if (loaded || _dataMedia->canBePlayed()) {
 			result.link = _openl;
@@ -2063,7 +2182,9 @@ bool Document::updateStatusText() const {
 	auto statusSize = int64();
 	auto realDuration = TimeId();
 	const auto mediaEditor = (_parent->context() == Context::MediaEditor);
-	if (_data->status == FileDownloadFailed || _data->status == FileUploadFailed) {
+	if (const auto external = ExternalLoading(_data)) {
+		statusSize = external->ready;
+	} else if (_data->status == FileDownloadFailed || _data->status == FileUploadFailed) {
 		statusSize = Ui::FileStatusSizeFailed;
 	} else if (mediaEditor) {
 		statusSize = dataLoaded()
@@ -2449,8 +2570,19 @@ void Document::clickHandlerPressedChanged(const ClickHandlerPtr &p, bool pressed
 	File::clickHandlerPressedChanged(p, pressed);
 }
 
+bool Document::toggleSelectionByHandlerClick(const ClickHandlerPtr &p) const {
+	return p == _botDownloadl || File::toggleSelectionByHandlerClick(p);
+}
+
+bool Document::dragItemByHandler(const ClickHandlerPtr &p) const {
+	return p == _botDownloadl || File::dragItemByHandler(p);
+}
+
 void Document::refreshParentId(not_null<HistoryItem*> realParent) {
 	File::refreshParentId(realParent);
+	if (_botDownloadl) {
+		_botDownloadl->setMessageId(realParent->fullId());
+	}
 
 	const auto fullId = realParent->fullId();
 	if (auto thumbed = Get<HistoryDocumentThumbed>()) {

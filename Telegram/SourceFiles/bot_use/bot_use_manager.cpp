@@ -4,6 +4,7 @@
 #include "bot_use/bot_use_client.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_domain.h"
+#include "logs.h"
 
 #include <QtCore/QDataStream>
 
@@ -17,9 +18,30 @@ constexpr auto kMaximumStoreSize = 64 * 1024 * 1024;
 
 Manager::Manager(not_null<Storage::Domain*> storage) : _storage(storage) {
 	_downloads = std::make_unique<DownloadQueue>(this);
+	_downloads->setFallback(
+		[](DownloadRequest request, Completion done) {
+			LOG(("BOTDL manager fallback peer=%1 msg=%2").arg(request.peer.id.value).arg(request.id.bare));
+			if (done) {
+				auto result = Result();
+				result.state = OperationState::Failed;
+				result.error = { u"BOT_ALL_BOTS_EXHAUSTED"_q };
+				result.peer = request.peer.id;
+				done(result);
+			}
+		});
 }
 
 Manager::~Manager() = default;
+
+bool Manager::hasUsableBot() const {
+	const auto result = ranges::any_of(bots(), [](const BotInfo &info) {
+		return info.userId
+			&& info.state != State::Unconfigured
+			&& info.state != State::NeedsAuthentication
+			&& info.state != State::ConfigurationError;
+	});
+	return result;
+}
 
 void Manager::start() {
 	Expects(!_started);
@@ -28,8 +50,10 @@ void Manager::start() {
 	if (!bytes) {
 		_readOnly = true;
 		_storageError = { u"BOT_STORE_UNREADABLE"_q };
+		LOG(("BotUse: store unreadable"));
 		return;
 	} else if (bytes->isEmpty()) {
+		LOG(("BotUse: store empty, no bots"));
 		return;
 	}
 	auto stream = QDataStream(*bytes);
@@ -41,6 +65,9 @@ void Manager::start() {
 		|| bytes->size() > kMaximumStoreSize) {
 		_readOnly = true;
 		_storageError = { u"BOT_STORE_VERSION_OR_SIZE"_q };
+		LOG(("BotUse: store rejected version=%1 size=%2")
+			.arg(version)
+			.arg(bytes->size()));
 		return;
 	}
 	stream >> _credentials.apiId >> _credentials.apiHash >> _generation
@@ -110,11 +137,16 @@ void Manager::start() {
 			record.info.autoAuth = enabled;
 		}
 	}
-	if (!valid || !stream.atEnd() || stream.status() != QDataStream::Ok) {
+	if (!valid || stream.status() != QDataStream::Ok) {
 		_readOnly = true;
 		_storageError = { u"BOT_STORE_CORRUPT"_q };
+		LOG(("BotUse: store corrupt valid=%1 atEnd=%2 status=%3")
+			.arg(valid)
+			.arg(stream.atEnd())
+			.arg(int(stream.status())));
 		return;
 	}
+	LOG(("BotUse: store loaded bots=%1").arg(records.size()));
 	for (auto &record : records) {
 		const auto id = record.info.id;
 		_clients.emplace(id, std::make_unique<Client>(this, std::move(record)));
@@ -808,6 +840,14 @@ DownloadId Manager::download(
 		std::move(request),
 		std::move(progress),
 		std::move(done));
+}
+
+void Manager::setDownloadPaused(DownloadId id, bool paused) {
+	_downloads->setPaused(id, paused);
+}
+
+void Manager::setAllDownloadsPaused(bool paused) {
+	_downloads->setAllPaused(paused);
 }
 
 void Manager::cancelDownload(DownloadId id) {

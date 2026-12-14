@@ -6,7 +6,6 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_web_page.h"
-
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "countries/countries_instance.h"
@@ -1369,14 +1368,12 @@ void WebPage::draw(Painter &p, const PaintContext &context) const {
 				const auto dateW = pixwidth - dateX - st::msgDateImgDelta;
 				const auto dateH = pixheight - dateY - st::msgDateImgDelta;
 
-				Ui::FillRoundRect(
-					p,
-					dateX,
-					dateY,
-					dateW,
-					dateH,
-					sti->msgDateImgBg,
-					sti->msgDateImgBgCorners);
+				p.setPen(Qt::NoPen);
+				p.setBrush(QColor(0, 0, 0, 190));
+				{
+					PainterHighQualityEnabler hq(p);
+					p.drawRoundedRect(QRectF(dateX, dateY, dateW, dateH), dateH / 2., dateH / 2.);
+				}
 
 				p.setFont(st::msgDateFont);
 				p.setPen(st->msgDateImgFg());

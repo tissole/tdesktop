@@ -641,7 +641,12 @@ void Photo::draw(Painter &p, const PaintContext &context) const {
 
 		p.save();
 		p.setOpacity(0.95);
-		Ui::FillRoundRect(p, bubbleX, bubbleY, bubbleW, bubbleH, sti->msgDateImgBg, sti->msgDateImgBgCorners);
+		p.setPen(Qt::NoPen);
+		p.setBrush(QColor(0, 0, 0, 190));
+		{
+			PainterHighQualityEnabler hq(p);
+			p.drawRoundedRect(QRectF(bubbleX, bubbleY, bubbleW, bubbleH), bubbleH / 2., bubbleH / 2.);
+		}
 		p.restore();
 
 		p.setPen(st->msgDateImgFg());

@@ -11,6 +11,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/media/info_media_widget.h"
 #include "info/media/info_media_list_section.h"
 #include "info/info_controller.h"
+#include "core/application.h"
+#include "data/data_download_manager.h"
+#include <QtCore/QFileInfo>
 #include "layout/layout_selection.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
@@ -629,7 +632,12 @@ bool Provider::allowSaveFileAs(
 QString Provider::showInFolderPath(
 		not_null<const HistoryItem*> item,
 		not_null<DocumentData*> document) {
-	return document->filepath(true);
+	auto result = document->filepath(true);
+	if (result.isEmpty()) {
+		result = Core::App().downloadManager().downloadedPathForDocument(
+			document);
+	}
+	return QFileInfo(result).exists() ? result : QString();
 }
 
 void Provider::applyDragSelection(

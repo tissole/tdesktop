@@ -221,6 +221,19 @@ namespace EnhancedSettings {
 			}
 		});
 
+		for (const auto &key : settings.keys()) {
+			if (key.startsWith(qsl("net_download_bot_dc_"))
+				|| key.startsWith(qsl("net_download_dc_"))) {
+				gEnhancedOptions.insert(key, settings[key].toInt());
+			}
+		}
+		ReadOption(settings, "net_download_learned_rate", [&](auto v) {
+			if (v.isDouble()) {
+				gEnhancedOptions.insert("net_download_learned_rate", v.toInt());
+			}
+		});
+
+
 		ReadOption(settings, "bitrate", [&](auto v) {
 			if (v.isDouble()) {
 				int value = v.toInt();
@@ -393,6 +406,13 @@ namespace EnhancedSettings {
 		auto settings = QJsonObject();
 		settings.insert(qsl("net_speed_boost"), GetEnhancedInt("net_speed_boost"));
 		settings.insert(qsl("net_download_speed_boost"), GetEnhancedInt("net_download_speed_boost"));
+		for (auto dcId = 1; dcId <= 5; ++dcId) {
+			const auto key = qsl("net_download_bot_dc_") + QString::number(dcId);
+			settings.insert(key, GetEnhancedInt(key));
+			const auto dcKey = qsl("net_download_dc_") + QString::number(dcId);
+			settings.insert(dcKey, GetEnhancedInt(dcKey));
+		}
+		settings.insert(qsl("net_download_learned_rate"), GetEnhancedInt("net_download_learned_rate"));
 		settings.insert(qsl("show_messages_id"), GetEnhancedBool("show_messages_id"));
 		settings.insert(qsl("show_repeater_option"), GetEnhancedBool("show_repeater_option"));
 		settings.insert(qsl("show_emoji_button_as_text"), GetEnhancedBool("show_emoji_button_as_text"));

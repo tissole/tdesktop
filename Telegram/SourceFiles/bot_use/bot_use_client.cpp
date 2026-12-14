@@ -1030,14 +1030,47 @@ void Client::fetchMessage(
 		1,
 		MTP_inputMessageID(MTP_int(id.bare)));
 	if (peer.channel) {
-		_sender->request(MTPchannels_GetMessages(
-			InputChannel(peer),
-			std::move(messages)
-		)).done([=](const MTPmessages_Messages &result) {
-			done(result);
-		}).fail([=](const MTP::Error &error) {
-			fail(error);
-		}).handleAllErrors().send();
+		auto resolved = peer;
+		if (!resolved.accessHash) {
+			if (const auto i = _peers.find(peer.id); i != _peers.end()) {
+				resolved.accessHash = i->second;
+			}
+		}
+		const auto fetch = [=](Peer ready) {
+			_sender->request(MTPchannels_GetMessages(
+				InputChannel(ready),
+				MTP_vector<MTPInputMessage>(
+					1,
+					MTP_inputMessageID(MTP_int(id.bare)))
+			)).done([=](const MTPmessages_Messages &result) {
+				done(result);
+			}).fail([=](const MTP::Error &error) {
+				fail(error);
+			}).handleAllErrors().send();
+		};
+		if (resolved.accessHash) {
+			fetch(resolved);
+		} else {
+			_sender->request(MTPchannels_GetChannels(
+				MTP_vector<MTPInputChannel>(1, InputChannel(resolved))
+			)).done([this, peer, fetch](const MTPmessages_Chats &result) {
+				auto ready = peer;
+				result.match([&](const auto &data) {
+					for (const auto &chat : data.vchats().v) {
+						if (chat.type() == mtpc_channel) {
+							ready.accessHash = chat.c_channel()
+								.vaccess_hash().value_or_empty();
+						}
+					}
+				});
+				if (ready.accessHash) {
+					_peers[peer.id] = ready.accessHash;
+				}
+				fetch(ready);
+			}).fail([=](const MTP::Error &error) {
+				fail(error);
+			}).handleAllErrors().send();
+		}
 	} else {
 		_sender->request(MTPmessages_GetMessages(
 			std::move(messages)

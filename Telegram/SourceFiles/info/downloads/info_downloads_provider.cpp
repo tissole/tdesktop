@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
 #include "history/history.h"
+#include "history/view/history_view_element.h"
 #include "enhanced_forward.h"
 #include "bulk_forward/bulk_forward_counters.h"
 #include "bulk_forward/bulk_forward_entry.h"
@@ -3540,6 +3541,15 @@ bool Provider::isDownloadAggregate(
 	});
 }
 
+bool Provider::isSingleDownloadAggregate(
+	not_null<const HistoryItem*> item) const {
+	for (const auto &element : _elements) {
+		if (element.item == item) {
+			return element.dlBatch != 0 && isSingleDlBatch(element.dlBatch);
+		}
+	}
+	return false;
+}
 uint64 Provider::downloadAggregateBatchId(
 		not_null<const HistoryItem*> item) const {
 	for (const auto &element : _elements) {
@@ -4014,7 +4024,7 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 			},
 			.boldName = true,
 			.hideDate = true,
-			.noThumb = !isUploadItem(element.item),
+			.noThumb = !isUploadItem(element.item) && !file->hasThumbnail(),
 			.statusSuffix = docIdSuffix,
 		};
 		const auto item = element.item;
@@ -4030,10 +4040,16 @@ std::unique_ptr<BaseLayout> Provider::createLayout(
 				return DocumentExternalLoading{
 					.ready = state->ready,
 					.total = state->total,
+					.paused = state->paused,
 				};
 			};
 			fields.externalCancel = [item] {
-				Core::App().downloadManager().cancelLoadingExternal(item);
+				Core::App().downloadManager().cancelWithConfirmation(item);
+			};
+			fields.externalPause = [item](bool paused) {
+				Core::App().downloadManager().setLoadingExternalPaused(
+					item,
+					paused);
 			};
 		}
 		if (const auto dst = FwCurrentDst(
@@ -4137,6 +4153,63 @@ bool Provider::isDownloading(not_null<const HistoryItem*> item) const {
 	return _downloading.contains(item);
 }
 
+HistoryItem *Provider::realItemFor(
+	not_null<const HistoryItem*> item) const {
+	auto &session = item->history()->session();
+	for (const auto &element : _elements) {
+		if (element.item == item) {
+			if (element.sourceId.peer != PeerId(0)) {
+				if (const auto real = session.data().message(
+						element.sourceId);
+								real && real != item.get()) {
+								return real;
+							}
+			}
+			break;
+		}
+	}
+	if (const auto sourceId = Core::App().downloadManager().externalSourceId(item);
+		sourceId.peer != PeerId(0)) {
+		if (const auto real = session.data().message(sourceId)) {
+			if (real != item.get()) {
+				return real;
+			}
+		}
+	}
+	const auto media = item->media();
+	const auto document = media ? media->document() : nullptr;
+	if (document) {
+		for (const auto &record : Core::App().downloadManager().dedupDb().loadAllDlResume()) {
+			if (record.docId == uint64(document->id)
+				&& record.sessionId == session.uniqueId()) {
+				if (const auto real = session.data().message(
+					FullMsgId(
+						PeerId(int64(record.peerId)),
+						MsgId(int(record.msgId))))) {
+					return real;
+				}
+			}
+		}
+	}
+	if (document) {
+		for (const auto &block : item->history()->blocks) {
+			for (const auto &view : block->messages) {
+				const auto candidate = view->data();
+				if (!candidate
+					|| candidate == item.get()
+					|| candidate->id.bare <= 0) {
+					continue;
+				}
+				const auto candidateMedia = candidate->media();
+				if (candidateMedia
+					&& candidateMedia->document() == document) {
+					return candidate;
+				}
+			}
+		}
+	}
+	return nullptr;
+}
 bool Provider::isDownloaded(not_null<const HistoryItem*> item) const {
 	return _downloaded.contains(item);
 }
@@ -4178,7 +4251,7 @@ QString Provider::showInFolderPath(
 		not_null<const HistoryItem*> item,
 		not_null<DocumentData*> document) {
 	const auto i = ranges::find(_elements, item, &Element::item);
-	return (i != end(_elements)) ? i->path : QString();
+	return (i != end(_elements)) ? (QFileInfo(i->path).exists() ? i->path : QString()) : QString();
 }
 
 int64 Provider::scrollTopStatePosition(not_null<HistoryItem*> item) {

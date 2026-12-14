@@ -215,7 +215,6 @@ QString FileNameUnsafe(
 	}
 	if (name.isEmpty()) name = u".unknown"_q;
 	if (name.at(0) == QChar::fromLatin1('.')) {
-		if (!QDir().exists(path)) QDir().mkpath(path);
 		return filedialogDefaultName(prefix, name, path);
 	}
 	QString nameStart, extension;
@@ -232,7 +231,6 @@ QString FileNameUnsafe(
 		name = nameBase + u" (%1)"_q.arg(i + 2) + extension;
 	}
 
-	if (!QDir().exists(path)) QDir().mkpath(path);
 	return name;
 }
 
@@ -403,10 +401,17 @@ void PruneEmptyDownloadFolders(
 			break;
 		}
 		auto dir = QDir(cleaned);
-		if (!dir.exists() || !dir.isEmpty()) {
+		const auto parent = QFileInfo(cleaned).absolutePath();
+		if (!dir.exists()) {
+			if (parent == cleaned) {
+				break;
+			}
+			current = parent;
+			continue;
+		}
+		if (!dir.isEmpty()) {
 			break;
 		}
-		const auto parent = QFileInfo(cleaned).absolutePath();
 		if (!dir.rmdir(cleaned)) {
 			break;
 		}

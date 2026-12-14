@@ -75,6 +75,7 @@ struct Result {
 	Error error;
 	QString path;
 	int64 uploaded = 0;
+	int64 downloaded = 0;
 	int64 total = 0;
 	[[nodiscard]] bool terminal() const;
 };

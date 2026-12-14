@@ -5757,7 +5757,12 @@ void Message::drawInfo(
 	if (image) {
 		const auto dateW = size.width() + 2 * st::msgDateImgPadding.x();
 		const auto dateH = size.height() + 2 * st::msgDateImgPadding.y();
-		Ui::FillRoundRect(p, dateX - st::msgDateImgPadding.x(), dateY - st::msgDateImgPadding.y(), dateW, dateH, sti->msgDateImgBg, sti->msgDateImgBgCorners);
+		p.setPen(Qt::NoPen);
+		p.setBrush(QColor(0, 0, 0, 190));
+		{
+			PainterHighQualityEnabler hq(p);
+			p.drawRoundedRect(QRectF(dateX - st::msgDateImgPadding.x(), dateY - st::msgDateImgPadding.y(), dateW, dateH), dateH / 2., dateH / 2.);
+		}
 	} else if (type == InfoDisplayType::Background) {
 		const auto dateW = size.width() + 2 * st::msgDateImgPadding.x();
 		const auto dateH = size.height() + 2 * st::msgDateImgPadding.y();

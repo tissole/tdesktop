@@ -303,6 +303,7 @@ private:
 
 	void toMessage();
 	void saveAs();
+	void saveAsViaBot();
 	void downloadMedia();
 	void saveCancel();
 	void showInFolder();
@@ -774,6 +775,7 @@ private:
 	int _docThumbx = 0, _docThumby = 0, _docThumbw = 0;
 	object_ptr<Ui::LinkButton> _docDownload;
 	object_ptr<Ui::LinkButton> _docSaveAs;
+	object_ptr<Ui::LinkButton> _docSaveAsViaBot;
 	object_ptr<Ui::LinkButton> _docCancel;
 
 	QRect _bottomShadowRect;
