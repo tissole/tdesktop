@@ -29,7 +29,6 @@ DownloadId DownloadQueue::enqueue(
 	job.request = std::move(request);
 	job.progress = std::move(progress);
 	job.done = std::move(done);
-	LOG(("BOTDL enqueue id=%1 peer=%2 msg=%3").arg(id).arg(job.request.peer.id.value).arg(job.request.id.bare));
 	pump();
 	return id;
 }
@@ -228,11 +227,9 @@ void DownloadQueue::fallbackJob(DownloadId id) {
 	auto moved = std::move(i->second);
 	_jobs.erase(i);
 	const auto peerId = moved.request.peer.id;
-	const auto triedCount = int(moved.tried.size());
 	auto request = std::move(moved.request);
 	const auto done = std::move(moved.done);
 	const auto fallback = _fallback;
-	LOG(("BOTDL fallback id=%1 peer=%2 tried=%3").arg(id).arg(peerId.value).arg(triedCount));
 	if (fallback) {
 		fallback(std::move(request), crl::guard(this, [=](const Result &result) {
 			_results.fire_copy(result);
@@ -268,12 +265,10 @@ void DownloadQueue::pump() {
 		if (!bot) {
 			const auto authBot = pickAuthenticating(i->second);
 			if (authBot && !_authInFlight.contains(authBot)) {
-				LOG(("BOTDL pump id=%1 auth bot=%2").arg(id).arg(authBot));
 				_authInFlight.emplace(authBot);
 				const auto authOp = _manager->authenticate(authBot, [=](const Result &result) {
 					const auto bot = result.bot ? result.bot : authBot;
 					_authInFlight.erase(bot);
-					LOG(("BOTDL auth done bot=%1 state=%2 error=%3").arg(bot).arg(int(result.state)).arg(result.error.type));
 					if (result.state != OperationState::Completed) {
 						_authFailedUntil[bot] = crl::now() + crl::time(30000);
 					}
@@ -281,14 +276,12 @@ void DownloadQueue::pump() {
 				});
 				(void)authOp;
 			} else if (waitingBot(i->second)) {
-				LOG(("BOTDL pump id=%1 wait").arg(id));
 				scheduleWake(i->second);
 			} else {
 				fallbackJob(id);
 			}
 			continue;
 		}
-		LOG(("BOTDL pump id=%1 begin bot=%2").arg(id).arg(bot));
 		i->second.running = true;
 		begin(id, i->second, bot);
 	}
@@ -376,7 +369,6 @@ void DownloadQueue::finished(DownloadId id, const Result &result) {
 	auto &job = i->second;
 	job.running = false;
 	job.tried.emplace(result.bot);
-	LOG(("BOTDL finished id=%1 bot=%2 state=%3 error=%4/%5 retryAfter=%6 uploaded=%7 downloaded=%8 total=%9").arg(id).arg(result.bot).arg(int(result.state)).arg(result.error.type).arg(result.error.code).arg(result.error.retryAfter).arg(result.uploaded).arg(result.downloaded).arg(result.total));
 	const auto rotate = _manager->option(
 		Settings::Option::RotateDownloadsOnFlood);
 	const auto flood = result.error.type.startsWith(u"FLOOD_WAIT_"_q)

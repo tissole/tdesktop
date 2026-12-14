@@ -1607,7 +1607,8 @@ Document::Document(
 , _cover(LookupVideoCover(fields.document, parent))
 , _statusSuffix(fields.statusSuffix)
 , _boldName(fields.boldName)
-, _noThumb(fields.noThumb) {
+, _noThumb(fields.noThumb)
+, _disableNameLink(fields.disableNameLink) {
 	_name.setMarkedText(
 		(_boldName ? st::semiboldTextStyle : st::defaultTextStyle),
 		(!_nameOverride.isEmpty()
@@ -1750,6 +1751,7 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 		nametop = _st.songNameTop;
 		statustop = _st.songStatusTop;
 
+		const auto songCorner = !_hideDate && _data->isAudioFile() && !downloadInCorner() && !hideUserDownload;
 		auto inner = style::rtlrect(_st.songPadding.left(), _st.songPadding.top(), _st.songThumbSize, _st.songThumbSize, _width);
 		if (clip.intersects(inner)) {
 			const auto isLoading = (!cornerDownload
@@ -1812,11 +1814,11 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 				}
 				return &(selected ? _st.songDownloadSelected : _st.songDownload);
 			}();
-			if (!hideUserDownload || loaded || _dataMedia->canBePlayed() || showPause) {
+			if ((!hideUserDownload || loaded || _dataMedia->canBePlayed() || showPause) && !(songCorner && !loaded && !showPause && !_data->uploading() && !_dataMedia->canBePlayed())) {
 				icon->paintInCenter(p, inner);
 			}
 
-			if (radial && !cornerDownload && !hideUserDownload) {
+			if (radial && !cornerDownload && !hideUserDownload && !(songCorner && !_data->uploading())) {
 				auto rinner = inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine));
 				const auto &bg = selected ? st::historyFileInRadialFgSelected : st::historyFileInRadialFg;
 				_radial->draw(p, rinner, st::msgFileRadialLine, bg);
@@ -1826,6 +1828,24 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 				drawCornerDownload(p, selected, context);
 			}
 		}
+				if (songCorner && !loaded && !selected && !context->selecting && !_data->uploading()) {
+					const auto tlSize = st::historyAudioDownloadSize;
+					const auto tlRect = style::rtlrect(inner.x() + st::msgDateImgDelta + st::msgDateImgPadding.y(), inner.y() + st::msgDateImgDelta + st::msgDateImgPadding.y(), tlSize, tlSize, _width);
+					if (clip.intersects(tlRect)) {
+						p.setPen(Qt::NoPen);
+						p.setBrush(st::msgDateImgBg);
+						{
+							PainterHighQualityEnabler hq(p);
+							p.drawEllipse(tlRect);
+						}
+						const auto loadingNow = activeLoading() || _data->uploading() || (forceCancelShown() && !loaded);
+						(loadingNow ? st::historyAudioInCancel : st::historyAudioInDownload).paintInCenter(p, tlRect);
+						if (radial && loadingNow) {
+							const auto rinner = tlRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+							_radial->draw(p, rinner, st::historyAudioRadialLine, st::historyFileThumbRadialFg);
+						}
+					}
+				}
 	} else {
 		nameleft = _st.fileThumbSize + _st.filePadding.right();
 		nametop = st::linksBorder + _st.fileNameTop;
@@ -1849,8 +1869,12 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 					st::roundRadiusSmall);
 			}
 
-			if (!hideUserDownload && (radial || (forceCancelShown() && !loaded) || (!loaded && !activeLoading()))) {
-				QRect inner(rthumb.x() + (rthumb.width() - _st.songThumbSize) / 2, rthumb.y() + (rthumb.height() - _st.songThumbSize) / 2, _st.songThumbSize, _st.songThumbSize);
+			const auto cornerCase = !_hideDate && (_data->isVideoFile() || _data->isAudioFile());
+			const auto canPlay = _dataMedia->canBePlayed();
+			const auto centerSize = cornerCase ? _st.songThumbSize * 3 / 4 : _st.songThumbSize;
+			if (!hideUserDownload && (radial || (forceCancelShown() && !loaded) || (!loaded && !activeLoading()))
+				&& (!cornerCase || _data->uploading() || canPlay)) {
+				QRect inner(rthumb.x() + (rthumb.width() - centerSize) / 2, rthumb.y() + (rthumb.height() - centerSize) / 2, centerSize, centerSize);
 				if (clip.intersects(inner)) {
 					auto radialOpacity = (radial && loaded && !_data->uploading()) ? _radial->opacity() : 1;
 					p.setPen(Qt::NoPen);
@@ -1873,18 +1897,39 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 					}
 
 					p.setOpacity(radialOpacity);
-					auto icon = ([loaded, this, selected] {
+					auto icon = ([loaded, canPlay, cornerCase, this, selected] {
+						if (cornerCase && canPlay && !_data->uploading()) {
+							return &st::historyFileThumbPlay;
+						}
 						if (loaded || activeLoading() || (forceCancelShown() && !loaded)) {
 							return &(selected ? st::historyFileThumbCancelSelected : st::historyFileThumbCancel);
 						}
 						return &(selected ? st::historyFileThumbDownloadSelected : st::historyFileThumbDownload);
 					})();
 					icon->paintInCenter(p, inner);
-					if (radial) {
+					if (radial && (!cornerCase || _data->uploading())) {
 						p.setOpacity(1);
 
 						QRect rinner(inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine)));
 						_radial->draw(p, rinner, st::msgFileRadialLine, selected ? st::historyFileThumbRadialFgSelected : st::historyFileThumbRadialFg);
+					}
+				}
+			}
+			if (cornerCase && !hideUserDownload && !loaded && !selected && !context->selecting && !_data->uploading()) {
+				const auto tlSize = st::historyAudioDownloadSize;
+				const auto tlRect = style::rtlrect(rthumb.x() + st::lineWidth * 2, rthumb.y() + st::lineWidth * 2, tlSize, tlSize, _width);
+				if (clip.intersects(tlRect)) {
+					p.setPen(Qt::NoPen);
+					p.setBrush(st::msgDateImgBg);
+					{
+						PainterHighQualityEnabler hq(p);
+						p.drawEllipse(tlRect);
+					}
+					const auto loadingNow = activeLoading() || (forceCancelShown() && !loaded);
+					(loadingNow ? st::historyAudioInCancel : st::historyAudioInDownload).paintInCenter(p, tlRect);
+					if (radial && loadingNow) {
+						const auto rinner = tlRect.marginsRemoved(QMargins(st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine, st::historyAudioRadialLine));
+						_radial->draw(p, rinner, st::historyAudioRadialLine, st::historyFileThumbRadialFg);
 					}
 				}
 			}
@@ -2186,6 +2231,17 @@ TextState Document::getState(
 			_st.songThumbSize,
 			_st.songThumbSize,
 			_width);
+		const auto songCorner = !_hideDate && _data->isAudioFile() && !downloadInCorner();
+		if (songCorner) {
+			const auto tlSize = st::historyAudioDownloadSize;
+			const auto tlRect = style::rtlrect(inner.x() + st::msgDateImgDelta + st::msgDateImgPadding.y(), inner.y() + st::msgDateImgDelta + st::msgDateImgPadding.y(), tlSize, tlSize, _width);
+			if (tlRect.contains(point) && !_data->uploading() && !loaded && !botActive) {
+				return { parent(), (activeLoading() || (forceCancelShown() && !loaded)) ? _cancell : _savel };
+			}
+			if (inner.contains(point) && !_dataMedia->canBePlayed() && !loaded && !activeLoading() && !_data->uploading()) {
+				return {};
+			}
+		}
 		if (inner.contains(point)) {
 			const auto link = (!downloadInCorner()
 				&& (activeLoading()
@@ -2243,6 +2299,24 @@ TextState Document::getState(
 			_width);
 
 		if (rthumb.contains(point)) {
+			const auto cornerCase = !_hideDate && (_data->isVideoFile() || _data->isAudioFile());
+			if (cornerCase) {
+				const auto tlSize = st::historyAudioDownloadSize;
+				const auto tlRect = style::rtlrect(rthumb.x() + st::lineWidth * 2, rthumb.y() + st::lineWidth * 2, tlSize, tlSize, _width);
+				if (tlRect.contains(point) && !_data->uploading() && !loaded && !botActive) {
+					return { parent(), (activeLoading() || (forceCancelShown() && !loaded)) ? _cancell : _savel };
+				}
+				const auto centerSize = cornerCase ? _st.songThumbSize * 3 / 4 : _st.songThumbSize;
+				const auto center = QRect(rthumb.x() + (rthumb.width() - centerSize) / 2, rthumb.y() + (rthumb.height() - centerSize) / 2, centerSize, centerSize);
+				if (center.contains(point)) {
+					if (_dataMedia->canBePlayed() && !_data->uploading()) {
+						return { parent(), _openl };
+					}
+					if (!loaded && !activeLoading() && !_data->uploading()) {
+						return {};
+					}
+				}
+			}
 			const auto link = (activeLoading()
 				|| _data->uploading()
 				|| (forceCancelShown() && !loaded) || botActive)
@@ -2287,7 +2361,7 @@ TextState Document::getState(
 				nameleft,
 				_height - st::linksBorder,
 				_width);
-			if (loaded && leftofnamerect.contains(point)) {
+			if (!_disableNameLink && loaded && leftofnamerect.contains(point)) {
 				return { parent(), _namel };
 			}
 			const auto namerect = style::rtlrect(
@@ -2296,7 +2370,7 @@ TextState Document::getState(
 				namewidth,
 				st::semiboldFont->height,
 				_width);
-			if (namerect.contains(point)) {
+			if (!_disableNameLink && namerect.contains(point)) {
 				return { parent(), _namel };
 			}
 		}

@@ -1960,7 +1960,6 @@ void DownloadOrFallback(
 		}
 	};
 	auto &manager = session->domain().botUse();
-	LOG(("BOTDL DownloadOrFallback peer=%1 msg=%2 usable=%3 doc=%4 photo=%5").arg(item->history()->peer->id.value).arg(item->id.bare).arg(int(manager.hasUsableBot())).arg(int(item->media() && item->media()->document())).arg(int(item->media() && item->media()->photo())));
 	if (!manager.hasUsableBot()) {
 		if (const auto window = session->tryResolveWindow(item->history()->peer)) {
 			window->showToast(tr::lng_bot_use_download_no_bot(tr::now));
@@ -1995,9 +1994,8 @@ void DownloadOrFallback(
 				not_null<HistoryItem*>{ rowItemRaw });
 			if (!result.path.isEmpty() && result.downloaded < result.total) {
 				const auto root = DownloadRootPath(session);
-				const auto removed = QFile::remove(result.path);
+				QFile::remove(result.path);
 				const auto exists = QFileInfo(result.path).exists();
-				LOG(("BOTDL cleanup path=%1 downloaded=%2 total=%3 removed=%4 exists=%5 root=%6").arg(result.path).arg(result.downloaded).arg(result.total).arg(int(removed)).arg(int(exists)).arg(root));
 				if (!exists) {
 					PruneEmptyDownloadFolders(session, result.path, root);
 				}
@@ -2072,7 +2070,6 @@ void DownloadOrFallback(
 					batch->addFailed();
 				}
 			}
-			LOG(("BOTDL done state=%1 error=%2/%3 holderId=%4").arg(int(result.state)).arg(result.error.type).arg(result.error.code).arg(*holder));
 			if (const auto strong = session.get()) {
 				if (const auto chatItem = strong->data().message(id)) {
 					chatItem->history()->owner().requestItemRepaint(

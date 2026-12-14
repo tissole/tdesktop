@@ -358,7 +358,6 @@ int Download::pickSession() {
 		best = _sessions;
 		++_sessions;
 		_sessionInFlight.push_back(0);
-		LOG(("BOTDL sessions grow bot=%1 dc=%2 sessions=%3").arg(bot()).arg(_dc).arg(_sessions));
 	}
 	return best;
 }
@@ -474,8 +473,6 @@ void Download::pumpParts() {
 			++_sessions;
 			_sessionInFlight.push_back(0);
 			_lastSessionGrowAt = now;
-			LOG(("BOTDL sessions grow bot=%1 dc=%2 sessions=%3")
-				.arg(bot()).arg(_dc).arg(_sessions));
 		}
 		if (!requestPart()) {
 			break;
@@ -514,15 +511,6 @@ void Download::partReceived(int64 partOffset, const MTPupload_File &result) {
 	if (!_rateWindowStart) {
 		_rateWindowStart = rateNow;
 	} else if (rateNow - _rateWindowStart >= crl::time(5000)) {
-		const auto windowMs = rateNow - _rateWindowStart;
-		const auto rateTenths = _rateWindowChunks * 10000 / int(windowMs);
-		LOG(("BOTDL rate bot=%1 dc=%2 sessions=%3 inFlight=%4 chunks=%5 rate=%6/s")
-			.arg(bot())
-			.arg(_dc)
-			.arg(_sessions)
-			.arg(int(_inFlight.size()))
-			.arg(_downloaded / kChunkSize)
-			.arg(QString::number(rateTenths / 10., 'f', 1)));
 		_rateWindowStart = rateNow;
 		_rateWindowChunks = 0;
 	}
@@ -558,7 +546,6 @@ void Download::partFailed(int64 partOffset, const MTP::Error &error) {
 	}
 	const auto type = error.type();
 	const auto code = error.code();
-	LOG(("BOTDL partFailed bot=%1 offset=%2 type=%3 code=%4").arg(bot()).arg(partOffset).arg(type).arg(code));
 	auto wait = 0;
 	for (const auto &prefix : { u"FLOOD_WAIT_"_q, u"FLOOD_PREMIUM_WAIT_"_q }) {
 		if (type.startsWith(prefix)) {
@@ -584,7 +571,6 @@ void Download::partFailed(int64 partOffset, const MTP::Error &error) {
 				: std::max(1.0, _pool->rate - 1.0);
 			_pool->lastFlood = floodNow;
 			SetEnhancedValue(u"net_download_bot_dc_"_q + QString::number(_dc), int(_pool->rate * kChunkSize));
-			LOG(("BOTDL pacing flood bot=%1 wait=%2 rate=%3").arg(bot()).arg(wait).arg(_pool->rate));
 			if (_botPool && (!_botPool->lastFlood
 				|| floodNow - _botPool->lastFlood >= crl::time(1000))) {
 				_botPool->rate = std::max(1.0, _botPool->rate - 1.0);
@@ -667,7 +653,6 @@ void Download::report(OperationState state, Error error) {
 		return;
 	}
 	_active = false;
-	LOG(("BOTDL terminal bot=%1 state=%2 error=%3/%4 downloaded=%5 total=%6 path=%7 dc=%8 sessions=%9").arg(result.bot).arg(int(result.state)).arg(result.error.type).arg(result.error.code).arg(result.downloaded).arg(result.total).arg(result.path).arg(_dc).arg(_sessions));
 	if (result.state != OperationState::Completed) {
 		if (_file.isOpen()) {
 			_file.close();

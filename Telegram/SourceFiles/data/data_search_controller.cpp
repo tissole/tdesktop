@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "main/main_session.h"
 #include "data/data_session.h"
+#include "data/data_document.h"
 #include "data/data_messages.h"
 #include "data/data_channel.h"
 #include "data/data_histories.h"
@@ -148,7 +149,14 @@ std::optional<SearchRequest> PrepareSearchRequest(
 		const QString &query,
 		MsgId messageId,
 		Data::LoadDirection direction) {
-	const auto filter = PrepareSearchFilter(type);
+	auto filter = PrepareSearchFilter(type);
+	if ((type == Storage::SharedMediaType::Video || type == Storage::SharedMediaType::MusicFile) && !query.isEmpty()) {
+		// The server does not match document filenames under the video
+		// filter, only caption text. Searching unfiltered matches
+		// filenames like chat search does; results are then kept
+		// to videos by the type check in ParseSearchResult.
+		filter = MTP_inputMessagesFilterEmpty();
+	}
 	if (query.isEmpty() && filter.type() == mtpc_inputMessagesFilterEmpty) {
 		return std::nullopt;
 	} else if (topicRootId && type == Storage::SharedMediaType::ChatPhoto) {
@@ -269,8 +277,15 @@ SearchResult ParseSearchResult(
 			addType);
 		if (item) {
 			const auto itemId = item->id;
+			const auto document = item->media() ? item->media()->document() : nullptr;
+			const auto isFileVideo = document && document->isVideoFile();
+			const auto isFileAudio = document && document->isAudioFile();
+			const auto isVideoSearch = (type == Storage::SharedMediaType::Video
+				|| type == Storage::SharedMediaType::PhotoVideo);
 			if ((type == Storage::SharedMediaType::kCount)
-				|| item->sharedMediaTypes().test(type)) {
+				|| item->sharedMediaTypes().test(type)
+				|| (isVideoSearch && isFileVideo)
+				|| (type == Storage::SharedMediaType::MusicFile && isFileAudio)) {
 				result.messageIds.push_back(itemId);
 			}
 			accumulate_min(result.noSkipRange.from, itemId);

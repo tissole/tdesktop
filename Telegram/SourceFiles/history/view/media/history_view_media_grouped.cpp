@@ -1386,9 +1386,9 @@ TextState GroupedMedia::getPartState(
 
 					result.cursor = CursorState::Text;
 					result.link = textStateResult.link;
-					result.symbol = textStateResult.symbol + shift;
+					result.symbol = textStateResult.symbol;
 					result.afterSymbol = textStateResult.afterSymbol;
-					result.itemId = part.item->fullId();
+					AddTextStateOffset(&result, uint16(shift));
 
 					// Only show tooltip if we are NOT looking for text selection/symbol (which is used for copying).
 					if (part._captionText.maxWidth() > captionWidth && !(request.flags & Ui::Text::StateRequest::Flag::LookupSymbol)) {

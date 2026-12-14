@@ -20,7 +20,6 @@ Manager::Manager(not_null<Storage::Domain*> storage) : _storage(storage) {
 	_downloads = std::make_unique<DownloadQueue>(this);
 	_downloads->setFallback(
 		[](DownloadRequest request, Completion done) {
-			LOG(("BOTDL manager fallback peer=%1 msg=%2").arg(request.peer.id.value).arg(request.id.bare));
 			if (done) {
 				auto result = Result();
 				result.state = OperationState::Failed;

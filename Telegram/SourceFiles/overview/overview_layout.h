@@ -479,6 +479,7 @@ struct DocumentFields {
 	bool boldName = false;
 	bool hideDate = false;
 	bool noThumb = false;
+	bool disableNameLink = false;
 	QString statusSuffix;
 };
 
@@ -560,6 +561,7 @@ private:
 	QString _statusSuffix;
 	bool _boldName = false;
 	bool _noThumb = false;
+	bool _disableNameLink = false;
 
 	bool withThumb() const;
 	bool updateStatusText();

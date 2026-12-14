@@ -138,10 +138,9 @@ bool Provider::sectionHasFloatingHeader() {
 	case Type::PhotoVideo:
 	case Type::RoundFile:
 	case Type::VoiceFile:
-	case Type::MusicFile:
-	case Type::ChatPhoto:
-	case Type::Pinned:
+
 		return false;
+	case Type::MusicFile:
 	case Type::File:
 	case Type::Sticker:
 	case Type::Link:
@@ -159,6 +158,7 @@ QString Provider::sectionTitle(not_null<const BaseLayout*> item) {
 	case Type::PhotoVideo:
 	case Type::RoundFile:
 	case Type::VoiceFile:
+	case Type::MusicFile:
 	case Type::File:
 	case Type::Sticker:
 	case Type::ChatPhoto:
@@ -168,8 +168,7 @@ QString Provider::sectionTitle(not_null<const BaseLayout*> item) {
 	case Type::Link:
 		return langDayOfMonthFull(item->dateTime().date());
 
-	case Type::MusicFile:
-		return QString();
+
 	default:
 		return QString();
 	}
@@ -188,6 +187,7 @@ bool Provider::sectionItemBelongsHere(
 	case Type::PhotoVideo:
 	case Type::RoundFile:
 	case Type::VoiceFile:
+	case Type::MusicFile:
 	case Type::File:
 	case Type::Sticker:
 	case Type::ChatPhoto:
@@ -198,8 +198,7 @@ bool Provider::sectionItemBelongsHere(
 	case Type::Link:
 		return date == sectionDate;
 
-	case Type::MusicFile:
-		return true;
+
 	default:
 		return true;
 	}
@@ -573,7 +572,7 @@ std::unique_ptr<BaseLayout> CreateLayout(
 			return std::make_unique<Document>(
 				delegate,
 				item,
-				DocumentFields{ .document = file },
+				DocumentFields{ .document = file, .disableNameLink = true },
 				songSt);
 		}
 		return nullptr;
@@ -582,7 +581,7 @@ std::unique_ptr<BaseLayout> CreateLayout(
 			return std::make_unique<Document>(
 				delegate,
 				item,
-				DocumentFields{ .document = file },
+				DocumentFields{ .document = file, .disableNameLink = true },
 				songSt);
 		}
 		return nullptr;

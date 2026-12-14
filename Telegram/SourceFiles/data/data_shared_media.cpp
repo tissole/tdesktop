@@ -90,6 +90,7 @@ std::optional<Storage::SharedMediaType> SharedMediaOverviewType(
 
 bool SharedMediaAllowSearch(Storage::SharedMediaType type) {
 	switch (type) {
+	case Type::Video:
 	case Type::MusicFile:
 	case Type::File:
 	case Type::Link:

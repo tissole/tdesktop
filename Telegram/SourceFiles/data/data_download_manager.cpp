@@ -1941,20 +1941,12 @@ auto DownloadManager::loadingExternalState(
 	not_null<DocumentData*> document)
 -> std::optional<ExternalLoadingState> {
 	auto result = std::optional<ExternalLoadingState>();
-	auto entries = 0;
-	auto matches = 0;
-	auto entryDocId = uint64(0);
 	for (const auto &pair : _sessions) {
 		const auto &data = pair.second;
 		for (const auto &entry : data.downloading) {
 			if (entry.externalCancel) {
-				++entries;
-				if (!entryDocId && entry.object.document) {
-					entryDocId = entry.object.document->id;
-				}
 				if (entry.object.document == document.get()
 					&& !entry.done) {
-					++matches;
 					if (!result) {
 						result = ExternalLoadingState{
 							.ready = entry.ready,
@@ -1967,15 +1959,8 @@ auto DownloadManager::loadingExternalState(
 			}
 		}
 	}
-	static auto lastLog = crl::time(0);
-	const auto now = crl::now();
-	if (now - lastLog > 1000) {
-		lastLog = now;
-		LOG(("BOTDL extStateForDoc doc=%1 entries=%2 matches=%3 found=%4 entryDoc=%5 ready=%6").arg(document->id).arg(entries).arg(matches).arg(int(result.has_value())).arg(entryDocId).arg(result ? result->ready : int64(-1)));
-	}
 	return result;
 }
-
 bool DownloadManager::cancelExternalWithConfirmation(
 	not_null<DocumentData*> document) {
 	for (const auto &pair : _sessions) {
