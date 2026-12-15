@@ -8,45 +8,43 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "storage/file_upload_limits.h"
 
-#include "api/api_text_entities.h"
 #include "api/api_sending.h"
 #include "data/data_dedup_db.h"
-#include "data/data_document.h"
 #include "data/data_file_hash.h"
-#include "data/data_session.h"
-#include "data/data_user.h"
+#include "api/api_text_entities.h"
+#include "base/random.h"
+#include "base/unixtime.h"
+#include "boxes/abstract_box.h"
+#include "boxes/premium_limits_box.h"
+#include "boxes/send_files_box.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/file_utilities.h"
 #include <QProcess>
 #include "core/mime_type.h"
-#include "base/unixtime.h"
-#include "base/random.h"
-#include "editor/scene/scene_item_sticker.h"
+#include "data/data_document.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "editor/scene/scene.h"
+#include "editor/scene/scene_item_sticker.h"
 #include "editor/video/video_editor_common.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "lang/lang_keys.h"
+#include "lottie/lottie_animation.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
 #include "media/audio/media_audio.h"
 #include "media/clip/media_clip_reader.h"
 #include "media/media_video_encode.h"
 #include "mtproto/facade.h"
-#include "lottie/lottie_animation.h"
-#include "history/history.h"
-#include "history/history_item.h"
-#include "boxes/abstract_box.h"
-#include "boxes/send_files_box.h"
-#include "boxes/premium_limits_box.h"
+#include "ui/image/image.h"#include "storage/file_download.h"
+#include "storage/storage_folder_archive.h"
+#include "storage/storage_media_prepare.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image_prepare.h"
-#include "ui/image/image.h"
-#include "lang/lang_keys.h"
-#include "storage/file_download.h"
-#include "storage/storage_folder_archive.h"
-#include "storage/storage_media_prepare.h"
 #include "window/themes/window_theme_preview.h"
-#include "mainwidget.h"
-#include "mainwindow.h"
-#include "main/main_session.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QDir>
@@ -1841,7 +1839,8 @@ FileLoadTask::FileLoadTask(Args &&args)
 , _sendLargePhotos(args.sendLargePhotos)
 , _animationJob(std::move(args.animationJob))
 , _animationAsGif(args.animationAsGif)
-, _archive(std::move(args.archive)) {
+, _archive(std::move(args.archive))
+, _temporaryPath(std::move(args.temporaryPath)) {
 	Expects(_to.options.scheduled
 		|| _to.options.shortcutId
 		|| !_to.replaceMediaOf
@@ -1862,6 +1861,7 @@ FileLoadTask::FileLoadTask(VoiceArgs &&args)
 , _duration(args.duration)
 , _waveform(std::move(args.waveform))
 , _type(args.video ? SendMediaType::Round : SendMediaType::Audio)
+, _videoSource(std::move(args.videoSource))
 , _caption(std::move(args.caption)) {
 }
 
@@ -2620,6 +2620,7 @@ void FileLoadTask::process(ProcessArgs &&args) {
 		.batch = _batch,
 		.coverInput = std::move(_coverInput),
 	});
+	_result->temporaryPath = _temporaryPath;
 	if (const auto cover = _videoCover.get()) {
 		cover->process();
 		if (const auto &result = cover->peekResult()) {
@@ -2690,23 +2691,35 @@ void FileLoadTask::process(ProcessArgs &&args) {
 	auto fullimagebytes = QByteArray();
 	auto fullimageformat = QByteArray();
 	auto info = _filepath.isEmpty() ? QFileInfo() : QFileInfo(_filepath);
+	if (isVoice && !_filepath.isEmpty()) {
+		const auto media = info.isFile()
+			? Media::Player::PrepareForSending(_filepath, {})
+			: Ui::PreparedFileInformation();
+		using Song = Ui::PreparedFileInformation::Song;
+		const auto song = std::get_if<Song>(&media.media);
+		if (!song || !song->isOggOpus) {
+			_invalidVoiceFile = true;
+			_result->filesize = -1;
+			return;
+		}
+		_duration = song->duration;
+		const auto location = Core::FileLocation(_filepath);
+		_waveform = audioCountWaveform(location, {});
+	}
 	if (info.exists()) {
 		if (info.isDir()) {
 			_result->filesize = -1;
 			return;
 		}
 
-		// Voice sending is supported only from memory for now.
-		// Because for voice we force mime type and don't read MediaInformation.
-		// For a real file we always read mime type and read MediaInformation.
-		Assert(!isVoice && !isRound);
+		Assert(!isRound);
 
 		filesize = info.size();
 		filename = info.fileName();
 		if (!_information) {
 			_information = readMediaInformation(Core::MimeTypeForFile(info).name());
 		}
-		filemime = _information->filemime;
+		filemime = isVoice ? u"audio/ogg"_q : _information->filemime;
 		if (auto image = std::get_if<Ui::PreparedFileInformation::Image>(
 				&_information->media)) {
 			fullimage = base::take(image->data);
@@ -2813,7 +2826,9 @@ void FileLoadTask::process(ProcessArgs &&args) {
 			fullimagebytes = fullimageformat = QByteArray();
 		}
 	}
-	_result->filesize = std::min(filesize, qint64(UINT_MAX));
+	_result->filesize = std::min(
+		filesize,
+		qint64(std::numeric_limits<uint32>::max()));
 
 	if (!filesize || filesize > kFileSizePremiumLimit) {
 		return;
@@ -2857,6 +2872,27 @@ void FileLoadTask::process(ProcessArgs &&args) {
 				MTPDdocumentAttributeVideo::Flag::f_round_message);
 			if (video->supportsStreaming) {
 				flags |= MTPDdocumentAttributeVideo::Flag::f_supports_streaming;
+			}
+			if (_videoSource) {
+				_result->videoSource = _videoSource;
+				const auto duration = Media::Encode::TranscodedDuration(
+					*_videoSource,
+					video->duration);
+				video->duration = duration;
+				const auto target = Media::Encode::TranscodedSize(
+					*_videoSource,
+					video->thumbnail.size());
+				if (!target.isEmpty()) {
+					coverWidth = target.width();
+					coverHeight = target.height();
+					if (!video->thumbnail.isNull()) {
+						video->thumbnail = base::take(video->thumbnail)
+							.scaled(
+								target,
+								Qt::IgnoreAspectRatio,
+								Qt::SmoothTransformation);
+					}
+				}
 			}
 			const auto realSeconds = std::max(
 				video->duration / 1000.,
@@ -2913,7 +2949,8 @@ void FileLoadTask::process(ProcessArgs &&args) {
 					|| convertForGif)
 				&& !video->isWebmSticker
 				&& (filesize < Media::Encode::MaxTranscodeSourceSize());
-			if (!_forceFile
+			if (args.allowVideoTranscode
+				&& !_forceFile
 				&& !video->thumbnail.isNull()
 				&& (convert
 					|| Editor::VideoEdited(
@@ -3116,8 +3153,15 @@ void FileLoadTask::process(ProcessArgs &&args) {
 
 	if (isVoice) {
 		const auto seconds = _duration / 1000;
-		auto flags = MTPDdocumentAttributeAudio::Flag::f_voice | MTPDdocumentAttributeAudio::Flag::f_waveform;
-		attributes[0] = MTP_documentAttributeAudio(MTP_flags(flags), MTP_int(seconds), MTPstring(), MTPstring(), MTP_bytes(documentWaveformEncode5bit(_waveform)));
+		using Flag = MTPDdocumentAttributeAudio::Flag;
+		const auto flags = Flag::f_voice
+			| (_waveform.isEmpty() ? Flag() : Flag::f_waveform);
+		attributes[0] = MTP_documentAttributeAudio(
+			MTP_flags(flags),
+			MTP_int(seconds),
+			MTPstring(),
+			MTPstring(),
+			MTP_bytes(documentWaveformEncode5bit(_waveform)));
 		attributes.resize(1);
 		document = MTP_document(
 			MTP_flags(0),
@@ -3195,7 +3239,9 @@ void FileLoadTask::finish() {
 			(*_to.botUseEditDone)(false, u"MEDIA_SOURCE_MISSING"_q);
 		}
 		Ui::show(
-			Ui::MakeInformBox((_result && _result->archive)
+			Ui::MakeInformBox(_invalidVoiceFile
+				? tr::lng_send_voice_file_failed(tr::now)
+				: (_result && _result->archive)
 				? tr::lng_folder_archive_failed(tr::now)
 				: tr::lng_send_image_empty(tr::now, lt_name, _filepath)),
 			Ui::LayerOption::KeepOther);

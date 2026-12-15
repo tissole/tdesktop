@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rp_widget.h"
 #include "webrtc/webrtc_video_track.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_chat_style.h"
@@ -607,8 +608,8 @@ bool RoundVideoRecorder::Private::copyPackets(
 		not_null<AVFormatContext*> output,
 		CopyContext &context,
 		crl::time offset) {
-	AVPacket packet;
-	av_init_packet(&packet);
+	auto packetWrap = Packet();
+	auto &packet = packetWrap.fields();
 
 	auto offsets = std::array<int64, kMaxStreams>{ 0 };
 	while (av_read_frame(input, &packet) >= 0) {
@@ -858,6 +859,9 @@ void RoundVideoRecorder::Private::initCircularTextAdd() {
 	constexpr auto kCircularTextRadius = kSide / 2 + 17;
 	constexpr auto kCircularTextStartAngle = 125;
 	constexpr auto kCircularTextEndAngle = 145;
+	constexpr auto kCircularTextPixelSize = 14;
+	auto font = QFont(st::roundVideoFont);
+	font.setPixelSize(kCircularTextPixelSize);
 	const auto image = CircularTextImage(
 		u"64Gram"_q.toUpper(),
 		kSide,
@@ -867,7 +871,7 @@ void RoundVideoRecorder::Private::initCircularTextAdd() {
 		kCircularTextEndAngle,
 		Qt::white,
 		Qt::transparent,
-		st::roundVideoFont,
+		font,
 		true);
 	_circularTextAdd.resize(kSide * kSide);
 	auto to = _circularTextAdd.data();
@@ -1129,7 +1133,10 @@ RoundVideoRecorder::RoundVideoRecorder(
 	_gradientFg.color(),
 	[=] { _preview->update(); })
 , _preview(std::make_unique<RpWidget>(_descriptor.container))
-, _private(MinithumbSize()) {
+, _private(MinithumbSize())
+, _progressAnimation([=](crl::time now) {
+	return progressAnimationCallback(now);
+}) {
 	setup();
 }
 
@@ -1173,13 +1180,13 @@ void RoundVideoRecorder::progressTo(float64 progress) {
 	if (_progress == progress || _paused) {
 		return;
 	} else if (_progressReceived) {
-		_progressAnimation.start(
-			[=] { _preview->update(); },
-			_progress,
-			progress,
-			kUpdateEach * 1.1);
+		_progressShown.start(progress);
+		_progressDuration = (kUpdateEach * 11 / 10) * anim::SlowMultiplier();
+		_progressAnimation.start();
 	} else {
 		_progressReceived = true;
+		_progressAnimation.stop();
+		_progressShown = anim::value(progress, progress);
 		_fadeContentAnimation.start(
 			[=] { _preview->update(); },
 			0.,
@@ -1188,6 +1195,20 @@ void RoundVideoRecorder::progressTo(float64 progress) {
 	}
 	_progress = progress;
 	_preview->update();
+}
+
+bool RoundVideoRecorder::progressAnimationCallback(crl::time now) {
+	const auto time = now - _progressAnimation.started();
+	const auto dt = anim::Disabled()
+		? 1.
+		: (time / float64(_progressDuration));
+	if (dt >= 1.) {
+		_progressShown.finish();
+	} else {
+		_progressShown.update(dt, anim::linear);
+	}
+	_preview->update();
+	return (dt < 1.);
 }
 
 void RoundVideoRecorder::preparePlaceholder(const QImage &placeholder) {
@@ -1370,7 +1391,7 @@ void RoundVideoRecorder::setup() {
 			const auto add = _progressStroke * 3 / 2.;
 			const auto full = arc::kFullLength;
 			const auto length = int(base::SafeRound(
-				_progressAnimation.value(_progress) * full));
+				_progressShown.current() * full));
 			p.drawArc(
 				QRectF(inner).marginsAdded({ add, add, add, add }),
 				(full / 4) - length,

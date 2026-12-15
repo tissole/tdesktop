@@ -7,10 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/global_media/info_global_media_widget.h"
 
+#include "data/data_user.h"
 #include "info/downloads/info_downloads_widget.h"
 #include "info/global_media/info_global_media_inner_widget.h"
 #include "info/info_controller.h"
 #include "info/info_memento.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/search_field_controller.h"
@@ -18,12 +20,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/ui_utility.h"
 #include "data/data_download_manager.h"
-#include "data/data_user.h"
 #include "core/application.h"
-#include "lang/lang_keys.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
-
 namespace Info::GlobalMedia {
 
 Memento::Memento(not_null<Controller*> controller)

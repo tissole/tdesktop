@@ -22,13 +22,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "storage/storage_account.h"
 #include "ui/controls/location_picker.h"
-#include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -237,10 +237,12 @@ void Location::chooseOnMap() {
 		strong->activate();
 		return;
 	}
-	const auto callback = [=](Data::LocationPoint point, QString address) {
+	const auto callback = [=](
+			Data::LocationPoint point,
+			Core::GeoAddress address) {
 		auto copy = _data.current();
 		copy.point = point;
-		copy.address = std::move(address);
+		copy.address = std::move(address.name);
 		_data = std::move(copy);
 	};
 	const auto session = &controller()->session();

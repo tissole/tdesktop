@@ -7,13 +7,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/media/info_media_list_section.h"
 
-#include "storage/storage_shared_media.h"
 #include "layout/layout_selection.h"
+#include "storage/storage_shared_media.h"
 #include "ui/rect.h"
-#include "ui/painter.h"
 #include "ui/rows_scroll_cache.h"
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_info.h"
+
+#include <QtGui/QPainter>
 
 namespace Info::Media {
 namespace {
@@ -53,6 +55,10 @@ void ListSection::setCanReorder(bool value) {
 
 void ListSection::setMinGridSize(int value) {
 	_minGridSize = value;
+}
+
+void ListSection::setMaxGridColumns(int value) {
+	_maxGridColumns = value;
 }
 
 int ListSection::height() const {
@@ -263,7 +269,7 @@ const ListSection::Items &ListSection::items() const {
 }
 
 void ListSection::paint(
-		Painter &p,
+		QPainter &p,
 		const ListContext &context,
 		QRect clip,
 		int outerWidth) const {
@@ -327,7 +333,7 @@ void ListSection::paint(
 					ratio,
 					[&](QImage &image) {
 						image.fill(context.bg->c);
-						auto q = Painter(&image);
+						auto q = QPainter(&image);
 						item->paint(
 							q,
 							QRect(QPoint(), rect.size()),
@@ -356,7 +362,7 @@ void ListSection::paint(
 }
 
 void ListSection::paintFloatingHeader(
-		Painter &p,
+		QPainter &p,
 		int visibleTop,
 		int outerWidth) {
 	if (!_hasFloatingHeader) {
@@ -446,6 +452,9 @@ void ListSection::resizeToWidth(int newWidth) {
 		_itemsTop = st::infoMediaSkip;
 		_itemsInRow = (newWidth - _itemsLeft * 2 + skip)
 			/ (gridSize + skip);
+		if (_maxGridColumns > 0) {
+			_itemsInRow = std::min(_itemsInRow, _maxGridColumns);
+		}
 		_itemWidth = ((newWidth - _itemsLeft * 2 + skip) / _itemsInRow)
 			- st::infoMediaSkip;
 		_itemsLeft = (newWidth - (_itemWidth + skip) * _itemsInRow + skip)

@@ -38,6 +38,9 @@ https://github.com/TDesktop-x64/tdesktop/blob/dev/LEGAL
 #include "storage/localstorage.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "data/data_folder.h"
 #include "layout/layout_item_base.h"
 #include "facades.h"
 #include "styles/style_settings.h"
@@ -46,6 +49,22 @@ https://github.com/TDesktop-x64/tdesktop/blob/dev/LEGAL
 #include "api/api_blocked_peers.h"
 
 namespace Settings {
+	namespace {
+
+		// The chat list caches painted rows.
+		void RepaintArchive() {
+			for (const auto &[index, account] : Core::App().domain().accounts()) {
+				const auto session = account->maybeSession();
+				const auto archive = session
+					? session->data().folderLoaded(Data::Folder::kId)
+					: nullptr;
+				if (archive) {
+					archive->updateChatListEntry();
+				}
+			}
+		}
+
+	} // namespace
 
 	void Enhanced::SetupEnhancedNetwork(not_null<Ui::VerticalLayout *> container) {
 		const auto wrap = container->add(

@@ -33,7 +33,7 @@ struct SendOptions {
 	int64 stakeNanoTon = 0;
 	int starsApproved = 0;
 	uint64 botUse = 0;
-	bool silent = false;
+	std::optional<bool> silent;
 	bool noForwards = false;
 	bool handleSupportSwitch = false;
 	bool invertCaption = false;
@@ -41,8 +41,11 @@ struct SendOptions {
 	bool mediaSpoiler = false;
 	bool welcomeTemplate = false;
 	bool unformatted = false;
+	bool fromStickerSet = false;
 	crl::time ttlSeconds = 0;
 	SuggestOptions suggest;
+
+	[[nodiscard]] bool sendSilent() const;
 
 	friend inline bool operator==(
 		const SendOptions &,
@@ -92,6 +95,8 @@ struct RemoteFileInfo {
 	bool forceFile = false;
 
 };
+
+struct AlbumOrder;
 
 struct VideoCoverEdit {
 	PhotoData *photo = nullptr;

@@ -10,9 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "base/platform/base_platform_process.h"
 #include "platform/platform_specific.h"
-#include "mainwidget.h"
-#include "mainwindow.h"
-#include "storage/localstorage.h"
 #include "tgw/tgw_runtime.h"
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
@@ -25,20 +22,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/local_url_handlers.h"
 #include "core/update_checker.h"
 #include "core/deadlock_detector.h"
-#include "base/timer.h"
-#include "base/concurrent_timer.h"
 #include "base/invoke_queued.h"
 #include "base/options.h"
-#include "base/qthelp_url.h"
-#include "base/qthelp_regex.h"
-#include "ui/ui_utility.h"
 #include "ui/window_palette.h"
-#include "ui/effects/animations.h"
 #include "ui/style/style_core_palette.h"
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 #include "platform/mac/global_menu_mac.h"
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 
 #include <QtCore/QLockFile>
 #include <QtGui/QSessionManager>
@@ -119,9 +110,9 @@ bool Sandbox::QuitOnStartRequested = false;
 Sandbox::Sandbox(int &argc, char **argv)
 : QApplication(argc, argv)
 , _mainThreadId(QThread::currentThreadId()) {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	Platform::CreateGlobalMenu();
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 int Sandbox::start() {
@@ -356,9 +347,9 @@ void Sandbox::setupScreenScale() {
 }
 
 Sandbox::~Sandbox() {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	Platform::DestroyGlobalMenu();
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 bool Sandbox::event(QEvent *e) {
@@ -793,6 +784,10 @@ void Sandbox::registerEnterFromEventLoop() {
 bool Sandbox::notify(QObject *receiver, QEvent *e) {
 	if (QThread::currentThreadId() != _mainThreadId) {
 		return QApplication::notify(receiver, e);
+	}
+	if (e->type() == QEvent::ApplicationDeactivate
+		&& Test::KeepPopupsOnDeactivate()) {
+		return true;
 	}
 
 	const auto wrap = createEventNestingLevel();

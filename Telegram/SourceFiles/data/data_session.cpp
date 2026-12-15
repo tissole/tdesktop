@@ -8,47 +8,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 
 #include "data/file_chunk_fetcher.h"
-#include "main/main_session.h"
-#include "main/main_session_settings.h"
-#include "main/main_app_config.h"
-#include "apiwrap.h"
 #include "enhanced_forward.h"
 #include "storage/file_upload.h"
-#include "mainwidget.h"
 #include "api/api_bot.h"
+#include "api/api_chat_participants.h"
 #include "api/api_premium.h"
 #include "api/api_text_entities.h"
 #include "api/api_user_names.h"
+#include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
+#include "base/call_delayed.h"
+#include "base/options.h"
+#include "base/random.h"
+#include "base/unixtime.h"
+#include "boxes/abstract_box.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "chat_scan/chat_scan_index.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/mime_type.h" // Core::IsMimeSticker
-#include "ui/image/image_location_factory.h" // Images::FromPhotoSize
-#include "ui/text/format_values.h" // Ui::FormatPhone
-#include "ui/color_int_conversion.h"
-#include "export/export_manager.h"
-#include "export/view/export_view_panel_controller.h"
-#include "mtproto/mtproto_config.h"
-#include "tgw/tgw_storage.h"
-#include "wallet/wallet_session.h"
-#include "wallet/wallet_transfer_messages.h"
-#include "window/notifications_manager.h"
-#include "history/history.h"
-#include "history/history_item.h"
-#include "history/history_item_components.h"
-#include "history/history_streamed_drafts.h"
-#include "history/view/media/history_view_media.h"
-#include "history/view/history_view_element.h"
-#include "inline_bots/inline_bot_layout_item.h"
-#include "storage/storage_account.h"
-#include "storage/storage_encrypted_file.h"
-#include "media/player/media_player_instance.h" // instance()->play()
-#include "media/audio/media_audio.h"
-#include "boxes/abstract_box.h"
-#include "passport/passport_form_controller.h"
-#include "iv/iv_data.h"
-#include "lang/lang_keys.h" // tr::lng_deleted(tr::now) in user name
 #include "data/business/data_business_chatbots.h"
 #include "data/business/data_business_info.h"
 #include "data/business/data_shortcut_messages.h"
@@ -56,52 +34,103 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/scheduled_messages.h"
 #include "data/components/sponsored_messages.h"
 #include "data/components/welcome_messages.h"
-#include "data/stickers/data_stickers.h"
 #include "data/notify/data_notify_settings.h"
+#include "data/stickers/data_stickers.h"
 #include "data/data_ai_compose_tones.h"
 #include "data/data_bot_app.h"
 #include "data/data_changes.h"
-#include "data/data_group_call.h"
-#include "data/data_folder.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
-#include "data/data_user.h"
-#include "data/data_file_origin.h"
-#include "data/data_download_manager.h"
-#include "data/data_web_page.h"
-#include "iv/iv_rich_page.h"
-#include "data/data_game.h"
-#include "data/data_poll.h"
-#include "data/data_replies_list.h"
 #include "data/data_chat_filters.h"
-#include "dialogs/dialogs_entry.h"
-#include "dialogs/dialogs_row.h"
-#include "base/options.h"
-#include "data/data_send_action.h"
-#include "data/data_message_reactions.h"
-#include "data/data_emoji_statuses.h"
-#include "data/data_forum_icons.h"
 #include "data/data_cloud_themes.h"
+#include "data/data_download_manager.h"
+#include "data/data_emoji_statuses.h"
+#include "data/data_file_origin.h"
+#include "data/data_folder.h"
+#include "data/data_forum.h"
+#include "data/data_forum_icons.h"
+#include "data/data_forum_topic.h"
+#include "data/data_game.h"
+#include "data/data_group_call.h"
+#include "data/data_histories.h"
+#include "data/data_media_rotation.h"
+#include "data/data_message_reactions.h"
+#include "data/data_peer_values.h"
+#include "data/data_poll.h"
+#include "data/data_premium_limits.h"
+#include "data/data_replies_list.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_music.h"
 #include "data/data_saved_sublist.h"
+#include "data/data_send_action.h"
 #include "data/data_stories.h"
 #include "data/data_streaming.h"
-#include "data/data_media_rotation.h"
-#include "data/data_histories.h"
-#include "data/data_peer_values.h"
-#include "data/data_premium_limits.h"
-#include "data/data_forum.h"
-#include "data/data_forum_topic.h"
 #include "data/data_todo_list.h"
-#include "base/platform/base_platform_info.h"
-#include "base/unixtime.h"
-#include "base/call_delayed.h"
-#include "base/random.h"
+#include "data/data_user.h"
+#include "data/data_web_page.h"
+#include "dialogs/dialogs_entry.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_row.h"
+#include "export/view/export_view_panel_controller.h"
+#include "export/export_manager.h"
+#include "history/view/media/history_view_media.h"
+#include "history/view/history_view_element.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "history/history_streamed_drafts.h"
+#include "inline_bots/inline_bot_layout_item.h"
+#include "iv/iv_data.h"
+#include "iv/iv_rich_page.h"
+#include "lang/lang_keys.h" // tr::lng_deleted(tr::now) in user name
+#include "main/main_app_config.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "mainwidget.h"
+#include "media/audio/media_audio.h"
+#include "media/player/media_player_instance.h" // instance()->play()
+#include "mtproto/mtproto_config.h"
+#include "passport/passport_form_controller.h"
 #include "spellcheck/spellcheck_highlight_syntax.h"
+#include "storage/storage_account.h"
+#include "storage/storage_encrypted_file.h"
+#include "tgw/tgw_storage.h"
+#include "ui/image/image_location_factory.h" // Images::FromPhotoSize
+#include "ui/text/format_values.h" // Ui::FormatPhone
+#include "ui/color_int_conversion.h"
+#include "wallet/wallet_session.h"
+#include "wallet/wallet_transfer_messages.h"
+#include "window/notifications_manager.h"
+
+#include <QtCore/QMimeData>
+
+namespace Test {
+
+// Defined in test/test_premium_hold.cpp, so data includes no test/ header.
+[[nodiscard]] bool IncomingUserPremium(not_null<UserData*> user, bool served);
+
+} // namespace Test
 
 namespace Data {
 namespace {
+
+[[nodiscard]] bool AllowsPhotoResize(const QByteArray &type) {
+	static constexpr auto kExcluded = std::array<std::string_view, 10>{
+		"telegram_background",
+		"telegram_channel_boost",
+		"telegram_chat",
+		"telegram_group_boost",
+		"telegram_livestream",
+		"telegram_megagroup",
+		"telegram_story",
+		"telegram_user",
+		"telegram_videochat",
+		"telegram_voicechat",
+	};
+	static_assert(std::ranges::is_sorted(kExcluded));
+	return !std::ranges::binary_search(kExcluded, std::string_view(type));
+}
+
 
 constexpr auto kNextForUpgradeGiftTimeout = 5 * crl::time(1000);
 constexpr auto kMaxServiceNotificationMessageSize = 4096;
@@ -275,6 +304,7 @@ void EnumerateWebPagePhotos(
 	case WebPageType::Story:
 	case WebPageType::StoryAlbum:
 	case WebPageType::NewBot:
+	case WebPageType::BotInvite:
 	case WebPageType::VoiceChat:
 	case WebPageType::Livestream:
 	case WebPageType::ConferenceCall: return true;
@@ -406,6 +436,20 @@ Session::Session(not_null<Main::Session*> session)
 		notifyUnreadBadgeChanged();
 	}, _lifetime);
 
+	rpl::merge(
+		_chatsFilters->changed(),
+		_chatListEntryRefreshes.events(
+		) | rpl::filter([](const ChatListEntryRefresh &event) {
+			return event.filterId
+				&& event.existenceChanged
+				&& Dialogs::IsInArchive(event.key.entry());
+		}) | rpl::to_empty
+	) | rpl::filter([] {
+		return GetEnhancedBool("exclude_archive_unread");
+	}) | rpl::on_next([=] {
+		notifyUnreadBadgeChanged();
+	}, _lifetime);
+
 	const auto &unreadOnTop = base::options::lookup<bool>(
 		Dialogs::kOptionDialogsUnreadOnTop);
 	_dialogsUnreadOnTop = unreadOnTop.value();
@@ -444,13 +488,7 @@ Session::Session(not_null<Main::Session*> session)
 		AmPremiumValue(
 			_session
 		) | rpl::on_next([=] {
-			for (const auto &[document, items] : _documentItems) {
-				if (document->isVoiceMessage()) {
-					for (const auto &item : items) {
-						requestItemResize(item);
-					}
-				}
-			}
+			requestVoiceMessagesResize();
 		}, _lifetime);
 
 		if (!GetEnhancedBool("hide_stories")) {
@@ -471,6 +509,22 @@ Session::Session(not_null<Main::Session*> session)
 		}
 		for (const auto &item : refresh) {
 			requestItemViewRefresh(item);
+			if (const auto group = groups().find(item)) {
+				const auto leader = group->items.front();
+				if (leader != item) {
+					requestItemViewRefresh(leader);
+				}
+			}
+			if (const auto found = message(item->fullId())) {
+				const auto i = _dependentMessages.find(not_null(found));
+				if (i != end(_dependentMessages)) {
+					for (const auto &dependent : i->second) {
+						if (dependent->Has<HistoryServicePinned>()) {
+							dependent->updateDependentServiceText();
+						}
+					}
+				}
+			}
 		}
 	}, _lifetime);
 }
@@ -740,7 +794,11 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 					flags |= UpdateFlag::ManagedBot;
 				}
 				info->activeUsers = data.vbot_active_users().value_or_empty();
-				info->hasMainApp = data.is_bot_has_main_app();
+				const auto hasMainApp = data.is_bot_has_main_app();
+				if (info->hasMainApp != hasMainApp) {
+					info->hasMainApp = hasMainApp;
+					flags |= UpdateFlag::BotProfileWidget;
+				}
 				info->userCreatesTopics = data.is_bot_forum_can_manage_topics();
 				info->canManageBots = data.is_bot_can_manage_bots();
 				info->supportsGuestChat = data.is_bot_guestchat();
@@ -768,6 +826,7 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 				| Flag::MutualContact
 				| Flag::DiscardMinPhoto
 				| Flag::StoriesHidden
+				| Flag::CloseFriend
 				: Flag());
 		const auto storiesState = minimal
 			? std::optional<Data::Stories::PeerSourceState>()
@@ -782,7 +841,9 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 			| (data.is_fake() ? Flag::Fake : Flag())
 			| (data.is_bot_inline_geo() ? Flag::BotInlineGeo : Flag())
 			| (data.is_bot_forum_view() ? Flag::Forum : Flag())
-			| (data.is_premium() ? Flag::Premium : Flag())
+			| (Test::IncomingUserPremium(result, data.is_premium())
+				? Flag::Premium
+				: Flag())
 			| (data.is_support() ? Flag::Support : Flag())
 			| (hasRequirePremiumToWrite
 				? (Flag::HasRequirePremiumToWrite
@@ -810,6 +871,7 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 					? Flag()
 					: Flag::DiscardMinPhoto)
 				| (data.is_stories_hidden() ? Flag::StoriesHidden : Flag())
+				| (data.is_close_friend() ? Flag::CloseFriend : Flag())
 				: Flag());
 		result->setFlags((result->flags() & ~flagsMask) | flagsSet);
 		result->setBotVerifyDetailsIcon(
@@ -1102,6 +1164,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		}
 
 		const auto wasInChannel = channel->amIn();
+		const auto wasInNews = channel->inNews();
 		const auto canViewAdmins = channel->canViewAdmins();
 		const auto canViewMembers = channel->canViewMembers();
 		const auto canAddMembers = channel->canAddMembers();
@@ -1170,6 +1233,12 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 			}
 		}
 		const auto hasUsername = !channel->username().isEmpty();
+		const auto inNews = !minimal
+			&& session().api().chatParticipants().resolveInNews(
+				channel,
+				(data.is_broadcast() && data.is_left())
+					? std::make_optional(data.is_in_news())
+					: std::nullopt);
 
 		using Flag = ChannelDataFlag;
 		const auto flagsMask = Flag::Broadcast
@@ -1187,7 +1256,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 			| Flag::CallNotEmpty
 			| Flag::Forbidden
 			| (!minimal
-				? (Flag::Left | Flag::Creator)
+				? (Flag::Left | Flag::Creator | Flag::InNews)
 				: Flag())
 			| Flag::NoForwards
 			| Flag::JoinToWrite
@@ -1237,7 +1306,8 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 				: Flag())
 			| (!minimal
 				? ((data.is_left() ? Flag::Left : Flag())
-					| (data.is_creator() ? Flag::Creator : Flag()))
+					| (data.is_creator() ? Flag::Creator : Flag())
+					| (inNews ? Flag::InNews : Flag()))
 				: Flag())
 			| (data.is_noforwards() ? Flag::NoForwards : Flag())
 			| (data.is_join_to_send() ? Flag::JoinToWrite : Flag())
@@ -1282,7 +1352,8 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		channel->setLinkedCommunityId(
 			data.vlinked_community_id().value_or_empty());
 
-		if (wasInChannel != channel->amIn()) {
+		if (wasInChannel != channel->amIn()
+			|| wasInNews != channel->inNews()) {
 			flags |= UpdateFlag::ChannelAmIn;
 		}
 		if (canViewAdmins != channel->canViewAdmins()
@@ -1307,6 +1378,7 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		Tgw::ClearChatStorage(_session, channel->id);
 
 		auto wasInChannel = channel->amIn();
+		const auto wasInNews = channel->inNews();
 		auto canViewAdmins = channel->canViewAdmins();
 		auto canViewMembers = channel->canViewMembers();
 		auto canAddMembers = channel->canAddMembers();
@@ -1315,11 +1387,15 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		const auto flagsMask = Flag::Broadcast
 			| Flag::Megagroup
 			| Flag::Forbidden
-			| Flag::Monoforum;
+			| Flag::Monoforum
+			| Flag::InNews;
 		const auto flagsSet = (data.is_broadcast() ? Flag::Broadcast : Flag())
 			| (data.is_megagroup() ? Flag::Megagroup : Flag())
 			| (data.is_monoforum() ? Flag::Monoforum : Flag())
 			| Flag::Forbidden;
+		session().api().chatParticipants().resolveInNews(
+			channel,
+			std::nullopt);
 		channel->setFlags((channel->flags() & ~flagsMask) | flagsSet);
 
 		if (channel->hasAdminRights()) {
@@ -1336,7 +1412,8 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		channel->date = 0;
 		channel->setMembersCount(0);
 
-		if (wasInChannel != channel->amIn()) {
+		if (wasInChannel != channel->amIn()
+			|| wasInNews != channel->inNews()) {
 			flags |= UpdateFlag::ChannelAmIn;
 		}
 		if (canViewAdmins != channel->canViewAdmins()
@@ -1941,16 +2018,20 @@ void Session::setupChannelLeavingViewer() {
 	) | rpl::map([](const PeerUpdate &update) {
 		return update.peer->asChannel();
 	}) | rpl::on_next([=](not_null<ChannelData*> channel) {
-		if (channel->amIn()) {
+		if (channel->amParticipant()) {
 			channel->clearInvitePeek();
+		}
+		const auto history = historyLoaded(channel->id);
+		if (!history) {
+			return;
+		} else if (channel->amIn()) {
+			history->updateChatListSortPosition();
 		} else {
-			if (const auto history = historyLoaded(channel->id)) {
-				history->removeJoinedMessage();
-				history->updateChatListExistence();
-				history->updateChatListSortPosition();
-				if (!history->inChatList()) {
-					history->clearFolder();
-				}
+			history->removeJoinedMessage();
+			history->updateChatListExistence();
+			history->updateChatListSortPosition();
+			if (!history->inChatList()) {
+				history->clearFolder();
 			}
 		}
 	}, _lifetime);
@@ -2214,7 +2295,7 @@ bool Session::queryDocumentVisibility(
 }
 
 
-[[nodiscard]] auto Session::itemVisibilityQueries() const
+auto Session::itemVisibilityQueries() const
 -> rpl::producer<Session::ItemVisibilityQuery> {
 	return _itemVisibilityQueries.events();
 }
@@ -2314,6 +2395,16 @@ void Session::requestItemResize(not_null<const HistoryItem*> item) {
 	enumerateItemViews(item, [&](not_null<ViewElement*> view) {
 		requestViewResize(view);
 	});
+}
+
+void Session::requestVoiceMessagesResize() {
+	for (const auto &[document, items] : _documentItems) {
+		if (document->isVoiceMessage()) {
+			for (const auto &item : items) {
+				requestItemResize(item);
+			}
+		}
+	}
 }
 
 rpl::producer<not_null<const HistoryItem*>> Session::itemResizeRequest() const {
@@ -3443,6 +3534,7 @@ void Session::processMessagesDeleted(
 		const auto i = list ? list->find(messageId.v) : Messages::iterator();
 		if (list && i != list->end()) {
 			const auto history = i->second->history();
+			history->rememberDeletedMessage(messageId.v);
 			toDestroy.push_back(i->second);
 			historiesToCheck.emplace(history);
 		} else if (affected) {
@@ -3509,9 +3601,6 @@ void Session::unregisterMessage(not_null<HistoryItem*> item) {
 	const auto peerId = item->history()->peer->id;
 	const auto itemId = item->id;
 	_itemRemoved.fire_copy(item);
-	if (item->hasPossibleRestrictions()) {
-		_possiblyRestricted.remove(item);
-	}
 	session().changes().messageUpdated(
 		item,
 		Data::MessageUpdate::Flag::Destroyed);
@@ -3528,6 +3617,9 @@ void Session::unregisterMessage(not_null<HistoryItem*> item) {
 
 	if (!peerIsChannel(peerId) && IsServerMsgId(itemId)) {
 		_nonChannelMessages.erase(itemId);
+	}
+	if (item->hasPossibleRestrictions()) {
+		_possiblyRestricted.remove(item);
 	}
 }
 
@@ -3730,11 +3822,11 @@ HistoryItem *Session::addNewMessage(
 }
 
 int Session::unreadBadge() const {
-	return computeUnreadBadge(_chatsList.unreadState());
+	return computeUnreadBadge(unreadBadgeState());
 }
 
 int Session::unreadWithMentionsBadge() const {
-	auto state = _chatsList.unreadState();
+	auto state = unreadBadgeState();
 	if (state.mentions) {
 		state.messages -= state.mentions;
 	}
@@ -3742,29 +3834,63 @@ int Session::unreadWithMentionsBadge() const {
 }
 
 bool Session::unreadBadgeMuted() const {
-	return computeUnreadBadgeMuted(_chatsList.unreadState());
+	return computeUnreadBadgeMuted(unreadBadgeState());
 }
 
 bool Session::unreadWithMentionsBadgeMuted() const {
-	const auto state = _chatsList.unreadState();
+	const auto state = unreadBadgeState();
 	return !state.mentions && computeUnreadBadgeMuted(state);
 }
 
 int Session::unreadBadgeIgnoreOne(Dialogs::Key key) const {
-	const auto remove = (key && key.entry()->inChatList())
-		? key.entry()->chatListUnreadState()
-		: Dialogs::UnreadState();
-	return computeUnreadBadge(_chatsList.unreadState() - remove);
+	return computeUnreadBadge(unreadBadgeStateIgnoreOne(key));
 }
 
 bool Session::unreadBadgeMutedIgnoreOne(Dialogs::Key key) const {
 	if (!Core::App().settings().includeMutedCounter()) {
 		return false;
 	}
-	const auto remove = (key && key.entry()->inChatList())
+	return computeUnreadBadgeMuted(unreadBadgeStateIgnoreOne(key));
+}
+
+Dialogs::UnreadState Session::unreadBadgeState() const {
+	auto result = _chatsList.unreadState();
+	if (GetEnhancedBool("exclude_archive_unread")) {
+		result -= archiveOnlyUnreadState();
+	}
+	return result;
+}
+
+Dialogs::UnreadState Session::unreadBadgeStateIgnoreOne(
+		Dialogs::Key key) const {
+	const auto remove = (key
+		&& key.entry()->inChatList()
+		&& !(GetEnhancedBool("exclude_archive_unread")
+			&& Dialogs::IsOnlyInArchive(key.entry())))
 		? key.entry()->chatListUnreadState()
 		: Dialogs::UnreadState();
-	return computeUnreadBadgeMuted(_chatsList.unreadState() - remove);
+	return unreadBadgeState() - remove;
+}
+
+Dialogs::UnreadState Session::archiveOnlyUnreadState() const {
+	const auto archive = folderLoaded(Folder::kId);
+	if (!archive || !archive->inChatList()) {
+		return {};
+	}
+	auto result = archive->chatListUnreadState();
+	for (const auto &row : *archive->chatsList()->indexed()) {
+		const auto entry = row->entry();
+		if (Dialogs::IsOnlyInArchive(entry)) {
+			continue;
+		}
+		auto state = entry->chatListUnreadState();
+		// The main list counts the archive as all muted.
+		state.messagesMuted = state.messages;
+		state.chatsMuted = state.chats;
+		state.marksMuted = state.marks;
+		result -= state;
+	}
+	return result;
 }
 
 rpl::producer<> Session::unreadBadgeChanges() const {
@@ -4716,6 +4842,9 @@ void Session::webpageApplyFields(
 			&& resolvedPhoto
 			&& resolvedDocument->isVideoFile()
 			&& !resolvedDocument->hasThumbnail());
+	const auto allowPhotoResize = photo
+		&& !storyId
+		&& AllowsPhotoResize(data.vtype().value_or_empty());
 	webpageApplyFields(
 		page,
 		type,
@@ -4737,7 +4866,8 @@ void Session::webpageApplyFields(
 		qs(data.vauthor().value_or_empty()),
 		data.is_has_large_media(),
 		photoIsVideoCover,
-		pendingTill);
+		pendingTill,
+		allowPhotoResize);
 }
 
 void Session::webpageApplyFields(
@@ -4761,7 +4891,8 @@ void Session::webpageApplyFields(
 		const QString &author,
 		bool hasLargeMedia,
 		bool photoIsVideoCover,
-		TimeId pendingTill) {
+		TimeId pendingTill,
+		bool allowPhotoResize) {
 	const auto requestPending = (!page->pendingTill && pendingTill > 0);
 	const auto updatePhotoItems = _webpageItems.contains(page)
 		&& (page->photo != photo || page->collage.items != collage.items);
@@ -4788,7 +4919,8 @@ void Session::webpageApplyFields(
 		author,
 		hasLargeMedia,
 		photoIsVideoCover,
-		pendingTill);
+		pendingTill,
+		allowPhotoResize);
 	if (changed && updatePhotoItems) {
 		updateWebPagePhotoItems(page, previous);
 	}
@@ -5844,6 +5976,15 @@ void Session::removeChatListEntry(Dialogs::Key key) {
 
 	for (const auto &filter : _chatsFilters->list()) {
 		const auto id = filter.id();
+		if (id && entry->isPinnedDialog(id)) {
+			setChatPinned(key, id, false);
+		}
+	}
+	if (entry->isPinnedDialog(FilterId())) {
+		setChatPinned(key, FilterId(), false);
+	}
+	for (const auto &filter : _chatsFilters->list()) {
+		const auto id = filter.id();
 		if (id && entry->inChatList(id)) {
 			entry->removeFromChatList(id, chatsFilters().chatsList(id));
 			_chatListEntryRefreshes.fire(ChatListEntryRefresh{
@@ -5993,12 +6134,29 @@ void Session::insertCheckedServiceNotification(
 	sendHistoryChangeNotifications();
 }
 
-void Session::setMimeForwardIds(MessageIdsList &&list) {
+void Session::setMimeForwardIds(
+		not_null<QMimeData*> data,
+		MessageIdsList &&list) {
 	_mimeForwardIds = std::move(list);
+	_mimeForwardToken = QByteArray::number(base::RandomValue<uint64>());
+	data->setData(u"application/x-td-forward"_q, _mimeForwardToken);
 }
 
-MessageIdsList Session::takeMimeForwardIds() {
-	return std::move(_mimeForwardIds);
+gsl::span<const FullMsgId> Session::mimeForwardIds(
+		not_null<const QMimeData*> data) const {
+	if (_mimeForwardToken.isEmpty()
+		|| data->data(u"application/x-td-forward"_q) != _mimeForwardToken) {
+		return {};
+	}
+	return _mimeForwardIds;
+}
+
+MessageIdsList Session::takeMimeForwardIds(not_null<const QMimeData*> data) {
+	if (mimeForwardIds(data).empty()) {
+		return {};
+	}
+	_mimeForwardToken.clear();
+	return base::take(_mimeForwardIds);
 }
 
 bool Session::updateWallpapers(const MTPaccount_WallPapers &data) {

@@ -30,12 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/file_upload.h"
 #include "base/unixtime.h"
 #include "base/random.h"
-#include "main/main_session.h"
-#include "main/main_account.h"
 #include "main/main_domain.h"
-#include "lang/lang_keys.h"
-#include "storage/storage_account.h"
-
 #include <QDir>
 #include <QFile>
 #include <algorithm>
@@ -49,9 +44,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <utility>
 #include <QFileInfo>
 #include <QTimer>
-
-#include "iv/iv_rich_page.h"
-
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
@@ -59,13 +51,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/mime_type.h"
 #include "platform/platform_file_utilities.h"
-#include "ui/controls/download_bar.h"
 #include "info/downloads/info_downloads_widget.h"
 #include "info/info_memento.h"
-#include "ui/text/format_song_document_name.h"
-#include "ui/layers/generic_box.h"
-#include "ui/ui_utility.h"
+#include "iv/iv_rich_page.h"
+#include "lang/lang_keys.h"
+#include "main/main_account.h"
+#include "main/main_session.h"
 #include "storage/serialize_common.h"
+#include "storage/storage_account.h"
+#include "ui/controls/download_bar.h"
+#include "ui/layers/generic_box.h"
+#include "ui/text/format_song_document_name.h"
+#include "ui/ui_utility.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "apiwrap.h"

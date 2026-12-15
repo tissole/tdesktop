@@ -7,12 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_file_click_handler.h"
 
+#include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/file_utilities.h"
-#include "core/application.h"
 #include "data/data_document.h"
 #include "data/data_document_resolver.h"
-#include "data/data_session.h"
 #include "data/data_download_manager.h"
 #include "bot_use/bot_use_sending.h"
 #include "enhanced_forward.h"
@@ -24,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/toast/toast.h"
 #include "history/history_item.h"
 #include "data/data_forum_topic.h"
+#include "data/data_session.h"
 #include "main/main_session.h"
 #include "main/main_account.h"
 #include "base/weak_ptr.h"
@@ -200,16 +200,15 @@ void DocumentSaveClickHandler::Save(
 		return;
 	}
 
-	if (data->forbidsFileSave()) {
+	const auto toCache = (mode == Mode::ToCacheOrFile && data->saveToCache());
+	if (data->forbidsFileSave() && !(toCache && data->isVideoMessage())) {
 		return;
 	}
-	auto savename = QString();
-	if (mode == Mode::ToCacheOrFile && data->saveToCache()) {
+	if (toCache) {
 		data->save(origin, QString());
 		if (batch) {
 			batch->addDownloaded();
-		}
-		return;
+		}		return;
 	}
 	if (!batch) {
 		batch = MakeDownloadBatch(1);
@@ -248,7 +247,7 @@ void DocumentSaveClickHandler::Save(
 		// If we call file dialog synchronously, it will stop
 		// background thread timers from working which would
 		// stop audio playback in voice chats / live streams.
-		if (mode != Mode::ToNewFile && data->saveFromData()) {
+		if (mode != Mode::ToNewFile && data->saveFromDataSilent()) {
 			if (started) {
 				started();
 			}
@@ -267,6 +266,7 @@ void DocumentSaveClickHandler::Save(
 		const auto filename = filepath.isEmpty()
 			? QString()
 			: fileinfo.fileName();
+		const auto weak = base::make_weak(&data->session());
 		const auto savename = DocumentFileNameForSave(
 			data,
 			(mode == Mode::ToNewFile),
@@ -278,6 +278,9 @@ void DocumentSaveClickHandler::Save(
 			if (batch) {
 				batch->addFailed();
 			}
+			return;
+		}
+		if (!weak) {
 			return;
 		}
 	const auto proceed = [=] {

@@ -430,6 +430,13 @@ public:
 	[[nodiscard]] Ui::SendFilesWay sendFilesWay() const {
 		return _sendFilesWay;
 	}
+	[[nodiscard]] bool sendSilentByDefault() const {
+		return _sendSilentByDefault;
+	}
+	void setSendSilentByDefault(bool silent) {
+		_sendSilentByDefault = silent;
+	}
+
 	void setSendSubmitWay(Ui::InputSubmitSettings value) {
 		_sendSubmitWay = value;
 	}
@@ -994,6 +1001,14 @@ public:
 		_customFontFamily = value;
 	}
 
+	[[nodiscard]] QString customFontStyle();
+	void setCustomFontStyle(const QString &value);
+	[[nodiscard]] QString customMonospaceFontStyle();
+	void setCustomMonospaceFontStyle(const QString &value);
+
+	[[nodiscard]] QString customMonospaceFontFamily();
+	void setCustomMonospaceFontFamily(const QString &value);
+
 	[[nodiscard]] bool systemUnlockEnabled() const {
 		return _systemUnlockEnabled;
 	}
@@ -1140,6 +1155,7 @@ private:
 	crl::time _groupCallPushToTalkDelay = 20;
 	Window::Theme::AccentColors _themesAccentColors;
 	bool _lastSeenWarningSeen = false;
+	bool _sendSilentByDefault = false;
 	Ui::SendFilesWay _sendFilesWay = Ui::SendFilesWay();
 	rpl::variable<Ui::InputSubmitSettings> _sendSubmitWay
 		= Ui::InputSubmitSettings();
@@ -1195,11 +1211,11 @@ private:
 	rpl::variable<Media::OrderMode> _playerOrderMode;
 	bool _macWarnBeforeQuit = true;
 	std::vector<uint64> _accountsOrder;
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	bool _hardwareAcceleratedVideo = true;
-#else // Q_OS_MAC
+#else // Q_OS_MACOS
 	bool _hardwareAcceleratedVideo = false;
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 	HistoryView::DoubleClickQuickAction _chatQuickAction
 		= HistoryView::DoubleClickQuickAction();
 	bool _translateButtonEnabled = false;

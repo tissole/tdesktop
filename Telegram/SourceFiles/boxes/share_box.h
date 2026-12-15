@@ -1,4 +1,4 @@
-﻿/*
+/*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
 
@@ -7,13 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "ui/layers/box_content.h"
 #include "base/timer.h"
 #include "history/view/history_view_schedule_box.h"
+#include "mtproto/sender.h"
 #include "ui/chat/forward_options_box.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/round_checkbox.h"
-#include "mtproto/sender.h"
+#include "ui/layers/box_content.h"
 
 class History;
 
@@ -62,6 +62,7 @@ class DropdownMenu;
 class IconButton;
 } // namespace Ui
 
+class ShareTopicGrid;
 class ShareBox;
 
 struct ShareBoxStyleOverrides {
@@ -80,7 +81,8 @@ void FastShareMessageToSelf(
 void FastShareMessage(
 	std::shared_ptr<Main::SessionShow> show,
 	not_null<HistoryItem*> item,
-	ShareBoxStyleOverrides st = {});
+	ShareBoxStyleOverrides st = {},
+	Window::SessionController *controller = nullptr);
 void FastShareMessage(
 	not_null<Window::SessionController*> controller,
 	not_null<HistoryItem*> item,
@@ -137,6 +139,7 @@ public:
 		SubmitCallback submitCallback;
 		FilterCallback filterCallback;
 		GoToChatCallback goToChatCallback;
+		Fn<void()> repostStoryCallback;
 		object_ptr<Ui::RpWidget> bottomWidget = { nullptr };
 		rpl::producer<QString> copyLinkText;
 		rpl::producer<QString> titleOverride;
@@ -216,6 +219,9 @@ private:
 
 	class Inner;
 	QPointer<Inner> _inner;
+	QPointer<ShareTopicGrid> _topics;
+	QString _recipientQuery;
+	rpl::variable<QString> _destinationTitle;
 
 	bool _hasSelected = false;
 	rpl::variable<QString> _copyLinkText;

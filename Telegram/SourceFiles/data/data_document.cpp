@@ -7,43 +7,42 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_document.h"
 
-#include "data/data_document_resolver.h"
 #include "data/data_peer.h"
-#include "data/data_session.h"
-#include "data/data_streaming.h"
-#include "data/data_document_media.h"
-#include "data/data_reply_preview.h"
-#include "data/data_web_page.h"
-#include "lang/lang_keys.h"
-#include "inline_bots/inline_bot_layout_item.h"
-#include "main/main_session.h"
-#include "mainwidget.h"
 #include "core/file_utilities.h"
 #include "core/mime_type.h"
 #include "data/stickers/data_stickers.h"
-#include "media/audio/media_audio.h"
+#include "data/data_document_media.h"
+#include "data/data_document_resolver.h"
+#include "data/data_reply_preview.h"
+#include "data/data_session.h"
+#include "data/data_streaming.h"
+#include "data/data_web_page.h"
+#include "history/view/media/history_view_gif.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "inline_bots/inline_bot_layout_item.h"
+#include "lang/lang_keys.h"
+#include "lottie/lottie_animation.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
+#include "mainwindow.h"
 #include "media/player/media_player_instance.h"
-#include "media/streaming/media_streaming_loader_mtproto.h"
 #include "media/streaming/media_streaming_loader_local.h"
+#include "media/streaming/media_streaming_loader_mtproto.h"
+#include "media/streaming/media_streaming_reader.h"
 #include "platform/platform_file_utilities.h"
+#include "storage/file_download_mtproto.h"
+#include "storage/file_download_web.h"
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "storage/streamed_file_downloader.h"
-#include "storage/file_download_mtproto.h"
-#include "storage/file_download_web.h"
-#include "base/options.h"
-#include "history/history.h"
-#include "history/history_item.h"
-#include "history/view/media/history_view_gif.h"
 #include "test/test_transfer.h"
-#include "window/window_session_controller.h"
 #include "ui/boxes/confirm_box.h"
 #include "base/base_file_utilities.h"
-#include "mainwindow.h"
 #include "core/application.h"
-#include "lottie/lottie_animation.h"
 #include "boxes/abstract_box.h" // Ui::hideLayer().
 #include "settings.h"
+#include "window/window_session_controller.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QDir>
@@ -1049,11 +1048,6 @@ bool DocumentData::isPatternWallPaperSVG() const {
 	return isWallPaper() && hasMimeType(u"application/x-tgwallpattern"_q);
 }
 
-bool DocumentData::isSvgImage() const {
-	return hasMimeType(u"image/svg+xml"_q)
-		|| _filename.endsWith(u".svg"_q, Qt::CaseInsensitive);
-}
-
 bool DocumentData::isPremiumSticker() const {
 	if (!(_flags & Flag::PremiumSticker)) {
 		return false;
@@ -1552,10 +1546,9 @@ void DocumentData::save(
 		return;
 	} else {
 		status = FileReady;
-		auto reader = forceFileLoader
-			? nullptr
-			: owner().streaming().sharedReader(this, origin, true);
-		if (reader) {
+	auto reader = forceFileLoader || isVideoFile() || isVideoMessage()
+		? nullptr
+		: owner().streaming().sharedReader(this, origin, true);		if (reader) {
 			_loader = createStreamedDownloader(
 				std::move(reader),
 				origin,
@@ -1684,6 +1677,29 @@ void DocumentData::resume() {
 
 bool DocumentData::downloadPaused() const {
 	return _loader && _loader->paused();
+
+void DocumentData::clearLocalCache() {
+	cancel();
+	if (const auto active = activeMediaView()) {
+		active->setBytes(QByteArray());
+	}
+	auto &cache = _owner->cache();
+	cache.remove(cacheKey());
+	cache.remove(goodThumbnailCacheKey());
+	for (const auto file : { &_thumbnail, &_videoThumbnail }) {
+		if (file->loader) {
+			file->loader->cancel();
+		}
+		if (const auto key = file->location.file().cacheKey()) {
+			cache.remove(key);
+		}
+	}
+	if (const auto key = bigFileBaseCacheKey()) {
+		Media::Streaming::Reader::RemoveFromCache(
+			&_owner->cacheBigFile(),
+			key,
+			size);
+	}
 }
 
 bool DocumentData::cancelled() const {
@@ -1772,10 +1788,6 @@ QString DocumentData::filepath(bool check) const {
 	return (check && _location.name().isEmpty())
 		? QString()
 		: location(check).name();
-}
-
-bool DocumentData::saveFromData() {
-	return !filepath(true).isEmpty() || saveFromDataChecked();
 }
 
 bool DocumentData::saveFromDataSilent() {

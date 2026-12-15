@@ -15,12 +15,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "main/main_session.h"
 #include "test/test_l10n_seams.h"
-#include "ui/chat/chat_style.h"
 
 namespace Main {
 namespace {
 
 constexpr auto kRefreshTimeout = 3600 * crl::time(1000);
+
+[[nodiscard]] GiftResaleFilterMode ParseGiftResaleFilterMode(
+		const QString &value) {
+	if (value == u"visible"_q) {
+		return GiftResaleFilterMode::Visible;
+	} else if (value == u"hidden"_q) {
+		return GiftResaleFilterMode::Hidden;
+	}
+	return GiftResaleFilterMode::Default;
+}
 
 } // namespace
 
@@ -187,6 +196,28 @@ int AppConfig::giftResaleNanoTonThousandths() const {
 	return get<int>(u"ton_stargift_resale_commission_permille"_q, 800);
 }
 
+bool AppConfig::giftResaleFragmentEnabled() const {
+	return get<bool>(u"stargifts_fragment_resale_enabled"_q, false);
+}
+
+GiftResaleFilterMode AppConfig::giftResaleTonFilter() const {
+	return ParseGiftResaleFilterMode(
+		get<QString>(u"stargifts_ton_resale"_q, u"default"_q));
+}
+
+GiftResaleFilterMode AppConfig::giftResaleStarsFilter() const {
+	return ParseGiftResaleFilterMode(
+		get<QString>(u"stargifts_stars_resale"_q, u"default"_q));
+}
+
+bool AppConfig::giftOnchainOffersEnabled() const {
+	return get<bool>(u"onchain_stargift_offers_enabled"_q, true);
+}
+
+bool AppConfig::starsResaleTonTopupEnabled() const {
+	return get<bool>(u"stars_resale_ton_topup_enabled"_q, false);
+}
+
 int AppConfig::pollOptionsLimit() const {
 	return get<int>(u"poll_answers_max"_q, 12);
 }
@@ -279,8 +310,33 @@ bool AppConfig::walletAvailable() const {
 	return get<bool>(u"wallet_available"_q, true);
 }
 
+QString AppConfig::speechToText() const {
+	const auto key = u"speech_to_text"_q;
+	return get<QString>(key, _data.contains(key) ? QString() : u"enabled"_q);
+}
+
 int AppConfig::storiesAlbumLimit() const {
 	return get<int>(u"stories_album_stories_limit"_q, 1000);
+}
+
+bool AppConfig::storiesPostingAvailable() const {
+	const auto value = get<QString>(u"stories_posting"_q, u"enabled"_q);
+	return (value != u"disabled"_q);
+}
+
+bool AppConfig::storiesPostingPremiumOnly() const {
+	const auto value = get<QString>(u"stories_posting"_q, u"enabled"_q);
+	return (value == u"premium"_q);
+}
+
+bool AppConfig::storiesEntitiesPremiumOnly() const {
+	const auto value = get<QString>(u"stories_entities"_q, u"premium"_q);
+	return (value == u"premium"_q);
+}
+
+bool AppConfig::storiesEntitiesAvailable() const {
+	const auto value = get<QString>(u"stories_entities"_q, u"premium"_q);
+	return (value != u"disabled"_q);
 }
 
 int AppConfig::groupCallMessageLengthLimit() const {
@@ -354,7 +410,9 @@ void AppConfig::refresh(bool force) {
 
 			DEBUG_LOG(("getAppConfig result handled."));
 			_refreshed.fire({});
-		}, [](const MTPDhelp_appConfigNotModified &) {});
+		}, [&](const MTPDhelp_appConfigNotModified &) {
+			_notModified.fire({});
+		});
 
 		if (base::take(_pendingRefresh)) {
 			refresh();
@@ -393,6 +451,10 @@ void AppConfig::updateIgnoredRestrictionReasons(std::vector<QString> was) {
 
 rpl::producer<> AppConfig::refreshed() const {
 	return _refreshed.events();
+}
+
+rpl::producer<> AppConfig::received() const {
+	return rpl::merge(_refreshed.events(), _notModified.events());
 }
 
 rpl::producer<> AppConfig::value() const {
@@ -710,6 +772,10 @@ std::vector<std::vector<int>> AppConfig::craftAttributePermilles() const {
 			{ 70, 190, 460 },
 			{ 60, 180, 450, 1000 },
 		});
+}
+
+bool AppConfig::craftMintedFirstSource() const {
+	return get<bool>(u"stargifts_craft_minted_first_source"_q, false);
 }
 
 } // namespace Main

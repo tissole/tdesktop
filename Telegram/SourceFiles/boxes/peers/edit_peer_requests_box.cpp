@@ -6,33 +6,30 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peers/edit_peer_requests_box.h"
+#include "boxes/peers/edit_peer_requests_box.h"
 
 #include "api/api_chat_participants.h"
 #include "styles/palette.h"
 #include "api/api_invite_links.h"
 #include "apiwrap.h"
-#include "base/unixtime.h"
-#include "boxes/peer_list_controllers.h"
 #include "boxes/peers/edit_participants_box.h" // SubscribeToMigration
 #include "boxes/peers/edit_peer_invite_link.h" // PrepareRequestedRowStatus
-#include "boxes/peers/edit_peer_requests_box.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
-#include "history/view/history_view_requests_bar.h" // kRecentRequestsLimit
+#include "info/requests_list/info_requests_list_widget.h"
 #include "info/info_controller.h"
 #include "info/info_memento.h"
-#include "info/requests_list/info_requests_list_widget.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mtproto/sender.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "ui/round_rect.h"
-#include "ui/text/text_utilities.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 
 namespace {
@@ -50,23 +47,24 @@ public:
 	[[nodiscard]] virtual QSize rowRejectButtonSize() = 0;
 	[[nodiscard]] virtual QSize rowBanButtonSize() = 0;
 	virtual void rowPaintAccept(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
 		bool over) = 0;
 	virtual void rowPaintReject(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
 		bool over) = 0;
 	virtual void rowPaintBan(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
 		bool over) = 0;
+
 };
 
 class Row final : public PeerListRow {
@@ -86,7 +84,7 @@ public:
 		Fn<void()> updateCallback) override;
 	void elementsStopLastRipple() override;
 	void elementsPaint(
-		Painter &p,
+		QPainter &p,
 		int outerWidth,
 		bool selected,
 		int selectedElement) override;
@@ -193,7 +191,7 @@ void Row::elementsStopLastRipple() {
 }
 
 void Row::elementsPaint(
-		Painter &p,
+		QPainter &p,
 		int outerWidth,
 		bool selected,
 		int selectedElement) {
@@ -234,19 +232,19 @@ public:
 	[[nodiscard]] QSize rowRejectButtonSize() override;
 	[[nodiscard]] QSize rowBanButtonSize() override;
 	void rowPaintAccept(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
 		bool over) override;
 	void rowPaintReject(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
 		bool over) override;
 	void rowPaintBan(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
@@ -254,7 +252,7 @@ public:
 
 private:
 	void paintButton(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		const style::RoundButton &st,
 		const Ui::RoundRect &rect,
@@ -556,7 +554,7 @@ QSize RequestsBoxController::RowHelper::rowBanButtonSize() {
 }
 
 void RequestsBoxController::RowHelper::rowPaintAccept(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
@@ -575,7 +573,7 @@ void RequestsBoxController::RowHelper::rowPaintAccept(
 }
 
 void RequestsBoxController::RowHelper::rowPaintReject(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
@@ -594,7 +592,7 @@ void RequestsBoxController::RowHelper::rowPaintReject(
 }
 
 void RequestsBoxController::RowHelper::rowPaintBan(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth,
@@ -614,7 +612,7 @@ void RequestsBoxController::RowHelper::rowPaintBan(
 }
 
 void RequestsBoxController::RowHelper::paintButton(
-		Painter &p,
+		QPainter &p,
 		QRect geometry,
 		const style::RoundButton &st,
 		const Ui::RoundRect &rect,
@@ -640,7 +638,7 @@ void RequestsBoxController::RowHelper::paintButton(
 	const auto textTop = geometry.y() + st.textTop;
 	p.setFont(st.style.font);
 	p.setPen(over ? st.textFgOver : st.textFg);
-	p.drawTextLeft(textLeft, textTop, outerWidth, text);
+	Ui::DrawTextLeft(p, textLeft, textTop, outerWidth, text);
 }
 
 std::unique_ptr<PeerListRow> RequestsBoxController::createRow(

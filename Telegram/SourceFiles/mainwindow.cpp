@@ -7,53 +7,47 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "mainwindow.h"
 
-#include "data/data_document.h"
-#include "data/data_session.h"
-#include "data/data_document_media.h"
-#include "dialogs/ui/dialogs_layout.h"
-#include "history/history.h"
-#include "history/history_drag_area.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/shadow.h"
-#include "ui/widgets/tooltip.h"
-#include "ui/effects/layer_backdrop.h"
-#include "ui/emoji_config.h"
-#include "ui/ui_utility.h"
-#include "lang/lang_cloud_manager.h"
-#include "lang/lang_instance.h"
-#include "core/sandbox.h"
+#include "api/api_updates.h"
+#include "apiwrap.h"
+#include "base/options.h"
+#include "boxes/connection_box.h"
 #include "core/application.h"
 #include "data/data_download_manager.h"
 #include "storage/file_upload.h"
+#include "core/sandbox.h"
+#include "data/data_document.h"
+#include "data/data_document_media.h"
+#include "data/data_session.h"
 #include "export/export_manager.h"
+#include "history/history_drag_area.h"
 #include "inline_bots/bot_attach_web_view.h" // AttachWebView::cancel.
 #include "intro/intro_widget.h"
-#include "main/main_session.h"
+#include "lang/lang_cloud_manager.h"
 #include "main/main_account.h" // Account::sessionValue.
 #include "main/main_domain.h"
+#include "main/main_session.h"
 #include "mainwidget.h"
 #include "ui/boxes/confirm_box.h"
 #include "enhanced_forward.h"
 #include "core/file_utilities.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/widgets/labels.h"
-#include "boxes/connection_box.h"
+#include "storage/localstorage.h"#include "settings/settings_intro.h"
 #include "storage/storage_account.h"
-#include "storage/localstorage.h"
-#include "apiwrap.h"
-#include "api/api_updates.h"
-#include "settings/settings_intro.h"
-#include "base/options.h"
+#include "ui/effects/layer_backdrop.h"
+#include "ui/widgets/tooltip.h"
+#include "ui/emoji_config.h"
+#include "ui/ui_utility.h"
 #include "wallet/wallet_panel.h"
-#include "window/notifications_manager.h"
 #include "window/themes/window_theme.h"
 #include "window/themes/window_theme_warning.h"
-#include "window/window_main_menu.h"
+#include "window/notifications_manager.h"
 #include "window/window_controller.h" // App::wnd.
+#include "window/window_main_menu.h"
+#include "window/window_media_preview.h"
 #include "window/window_session_controller.h"
 #include "window/window_setup_email.h"
-#include "window/window_media_preview.h"
+
 #include "styles/style_window.h"
 
 #include <QtGui/QWindow>
@@ -212,6 +206,7 @@ void MainWindow::setupPasscodeLock() {
 	if (_intro) {
 		_intro->hide();
 	}
+	checkActivation();
 	if (animated) {
 		_passcodeLock->showAnimated(std::move(oldContentCache));
 	} else {
@@ -239,6 +234,7 @@ void MainWindow::setupSetupEmailLock() {
 	if (_passcodeLock) {
 		_passcodeLock->hide();
 	}
+	checkActivation();
 	if (animated) {
 		_setupEmailLock->showAnimated(std::move(oldContentCache));
 	} else {
@@ -455,6 +451,9 @@ void MainWindow::ensureLayerCreated() {
 	if (const auto controller = sessionController()) {
 		controller->enableGifPauseReason(Window::GifPauseReason::Layer);
 	}
+	InvokeQueued(this, [=] {
+		checkActivation();
+	});
 }
 
 void MainWindow::destroyLayer() {
@@ -621,15 +620,23 @@ void MainWindow::themeUpdated(const Window::Theme::BackgroundUpdate &data) {
 }
 
 bool MainWindow::markingAsRead() const {
+	return contentShown()
+		&& (AutoScrollInactiveChat.value()
+			|| (isActive() && !_main->session().updates().isIdle()));
+}
+
+bool MainWindow::countingReads() const {
+	return contentShown() && isActive();
+}
+
+bool MainWindow::contentShown() const {
 	return _main
 		&& !_main->isHidden()
 		&& !_main->animatingShow()
 		&& !_layer
 		&& !isHidden()
 		&& !isMinimized()
-		&& windowHandle()->isExposed()
-		&& (AutoScrollInactiveChat.value()
-			|| (isActive() && !_main->session().updates().isIdle()));
+		&& windowHandle()->isExposed();
 }
 
 void MainWindow::checkActivation() {

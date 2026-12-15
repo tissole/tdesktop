@@ -7,26 +7,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_entry.h"
 
-#include "dialogs/dialogs_key.h"
-#include "dialogs/dialogs_indexed_list.h"
 #include "base/options.h"
 #include "base/unixtime.h"
-#include "data/data_changes.h"
-#include "data/data_session.h"
-#include "data/data_folder.h"
-#include "data/data_forum_topic.h"
-#include "data/data_chat_filters.h"
-#include "data/data_saved_sublist.h"
 #include "core/application.h"
 #include "core/core_settings.h"
-#include "mainwidget.h"
+#include "data/data_changes.h"
+#include "data/data_chat_filters.h"
+#include "data/data_folder.h"
+#include "data/data_forum_topic.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_session.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_key.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "mainwidget.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_options.h"
 #include "ui/ui_utility.h"
-#include "history/history.h"
-#include "history/history_item.h"
+
 #include "styles/style_dialogs.h" // st::dialogsTextWidthMin
 
 namespace Dialogs {
@@ -95,6 +96,44 @@ BadgesState BadgesForUnread(
 		.poll = (state.polls > 0),
 		.pollMuted = (state.polls <= state.pollsMuted),
 	};
+}
+
+bool IsInArchive(not_null<const Entry*> entry) {
+	const auto thread = entry->asThread();
+	const auto folder = thread
+		? thread->owningHistory()->folder()
+		: entry->asFolder();
+	return folder && (folder->id() == Data::Folder::kId);
+}
+
+bool IsOnlyInArchive(not_null<const Entry*> entry) {
+	const auto thread = entry->asThread();
+	if (!thread || !IsInArchive(entry)) {
+		return false;
+	}
+	const auto history = thread->owningHistory();
+	for (const auto &filter : entry->owner().chatsFilters().list()) {
+		if (filter.id() && history->inChatList(filter.id())) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool HideUnreadInArchive(not_null<const Entry*> entry) {
+	const auto folder = entry->asFolder();
+	return folder
+		&& (folder->id() == Data::Folder::kId)
+		&& GetEnhancedBool("hide_archive_unread");
+}
+
+BadgesState DisplayedBadgesState(not_null<const Entry*> entry) {
+	auto result = entry->chatListBadgesState();
+	if (HideUnreadInArchive(entry)) {
+		result.unreadCounter = 0;
+		result.unread = false;
+	}
+	return result;
 }
 
 Entry::Entry(not_null<Data::Session*> owner, Type type)

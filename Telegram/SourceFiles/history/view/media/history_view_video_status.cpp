@@ -12,8 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+
 #include "styles/style_chat.h"
-#include "styles/style_chat_style.h"
 
 namespace HistoryView {
 
@@ -28,7 +28,7 @@ QRect VideoCornerDownloadRect(QPoint position) {
 }
 
 void PaintVideoCornerStatus(
-		Painter &p,
+		QPainter &p,
 		const Ui::ChatPaintContext &context,
 		const VideoCornerStatus &status) {
 	const auto st = context.st;
@@ -71,7 +71,8 @@ void PaintVideoCornerStatus(
 	}
 	p.setFont(font);
 	p.setPen(st->msgDateImgFg());
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		statusX + addLeft,
 		statusTextTop,
 		outerWidth,
@@ -82,7 +83,8 @@ void PaintVideoCornerStatus(
 			+ font->height
 			+ (2 * freeHeight / 3)
 			- padding.y();
-		p.drawTextLeft(
+		Ui::DrawTextLeft(
+			p,
 			statusX + addLeft,
 			downloadTextTop,
 			outerWidth,
@@ -112,7 +114,7 @@ void PaintVideoCornerStatus(
 }
 
 void PaintVideoTimestampMark(
-		Painter &p,
+		QPainter &p,
 		QRect rthumb,
 		std::optional<Ui::BubbleRounding> rounding,
 		crl::time position,

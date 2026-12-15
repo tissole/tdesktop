@@ -7,19 +7,45 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_inner_widget.h"
 
+#include "api/api_attached_stickers.h"
 #include "api/api_polls.h"
+#include "api/api_stickers_creator.h"
+#include "api/api_suggest_post.h"
+#include "api/api_toggling_media.h"
+#include "api/api_views.h"
+#include "api/api_who_reacted.h"
+#include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
+#include "base/qt/qt_common_adapters.h"
+#include "base/qt/qt_key_modifiers.h"
+#include "base/call_delayed.h"
+#include "base/unixtime.h"
+#include "boxes/about_sponsored_box.h"
+#include "boxes/delete_messages_box.h"
+#include "boxes/moderate_messages_box.h"
+#include "boxes/pin_messages_box.h"
+#include "boxes/report_messages_box.h"
+#include "boxes/send_gif_with_caption_box.h"
+#include "boxes/sticker_set_box.h"
+#include "boxes/translate_box.h"
+#include "chat_helpers/emoji_interactions.h"
+#include "chat_helpers/message_field.h"
 #include "chat_helpers/stickers_emoji_pack.h"
 #include "core/application.h"
-#include "core/file_utilities.h"
+#include "core/application.h"
 #include <core/shortcuts.h>
 #include "core/click_handler_types.h"
+#include "core/file_utilities.h"
 #include "core/phone_click_handler.h"
+#include "data/components/factchecks.h"
+#include "data/components/sponsored_messages.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_chat_participant_status.h"
 #include "data/data_download_manager.h"
-#include "history/history_item_helpers.h"
-#include "history/history_range_selection.h"
+#include "history/history_range_selection.h"#include "history/view/controls/history_view_draft_options.h"
 #include "history/view/controls/history_view_forward_panel.h"
-#include "history/view/controls/history_view_draft_options.h"
 #include "history/view/controls/history_view_suggest_options.h"
 #include "history/view/media/history_view_gram_transfer.h"
 #include "history/view/media/history_view_save_document_action.h"
@@ -27,113 +53,87 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/media/history_view_web_page.h"
 #include "history/view/reactions/history_view_reactions.h"
 #include "history/view/reactions/history_view_reactions_button.h"
-#include "history/view/reactions/history_view_reactions_selector.h"
+#include "history/view/reactions/history_view_reactions_selector_keyboard.h"
 #include "history/view/history_view_about_view.h"
-#include "history/view/history_view_drag.h"
-#include "history/view/history_view_message.h"
-#include "history/view/history_view_service_message.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/history_view_reply_button.h"
+#include "history/view/history_view_add_poll_option.h"
 #include "history/view/history_view_context_menu.h"
 #include "history/view/history_view_copy_selection.h"
-#include "history/view/history_view_reaction_preview.h"
-#include "history/view/history_view_quick_action.h"
-#include "history/view/history_view_add_poll_option.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_drag.h"
 #include "history/view/history_view_element_overlay.h"
 #include "history/view/history_view_emoji_interactions.h"
+#include "history/view/history_view_message.h"
+#include "history/view/history_view_quick_action.h"
+#include "history/view/history_view_reaction_preview.h"
+#include "history/view/history_view_read_metrics_tracker.h"
+#include "history/view/history_view_reply_button.h"
+#include "history/view/history_view_selection_modifier.h"
+#include "history/view/history_view_service_message.h"
 #include "history/view/history_view_top_peers_selector.h"
 #include "history/view/history_view_touch_speed.h"
+#include "history/view/history_view_translate_tracker.h"
 #include "history/history_inner_widget_accessibility.h"
 #include "history/history_item_components.h"
+#include "history/history_item_helpers.h"
 #include "history/history_item_text.h"
+#include "history/history_widget.h"
+#include "info/statistics/info_statistics_widget.h"
+#include "info/info_memento.h"
+#include "iv/editor/iv_editor_session.h"
+#include "iv/iv_rich_message_html_export.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "mainwidget.h"
+#include "media/player/media_player_instance.h"
+#include "menu/menu_item_download_files.h"
+#include "menu/menu_item_rate_transcribe.h"
+#include "menu/menu_item_rate_transcribe_session.h"
+#include "menu/menu_sponsored.h"
+#include "menu/menu_timecode_action.h"
 #include "payments/payments_reaction_process.h"
 #include "ui/toast/toast.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
 #include "tgw/tgw_touch.h"
-#include "ui/widgets/menu/menu_add_action_callback_factory.h"
-#include "ui/widgets/menu/menu_multiline_action.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/elastic_scroll.h"
-#include "ui/delayed_activation.h"
-#include "ui/power_saving.h"
-#include "ui/effects/path_shift_gradient.h"
-#include "ui/effects/message_sending_animation_controller.h"
-#include "ui/effects/reaction_fly_animation.h"
+#include "ui/accessible/ui_accessible_item.h"
 #include "ui/text/text_entity.h"
+#include "ui/boxes/edit_factcheck_box.h"
+#include "ui/controls/delete_message_context_action.h"
+#include "ui/controls/swipe_handler.h"
+#include "ui/controls/who_reacted_context_action.h"
+#include "ui/effects/message_sending_animation_controller.h"
+#include "ui/effects/path_shift_gradient.h"
+#include "ui/effects/reaction_fly_animation.h"
 #include "ui/text/text_isolated_emoji.h"
 #include "ui/text/text_utilities.h"
-#include "ui/boxes/edit_factcheck_box.h"
-#include "ui/boxes/report_box_graphics.h"
-#include "ui/controls/delete_message_context_action.h"
-#include "ui/controls/who_reacted_context_action.h"
-#include "ui/controls/swipe_handler.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/menu/menu_multiline_action.h"
+#include "ui/widgets/elastic_scroll.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/delayed_activation.h"
 #include "ui/inactive_press.h"
-#include "ui/painter.h"
+#include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
 #include "ui/ui_utility.h"
-#include "window/window_session_controller.h"
+#include "window/notifications_manager.h"
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
-#include "window/notifications_manager.h"
-#include "info/info_memento.h"
-#include "info/statistics/info_statistics_widget.h"
-#include "boxes/about_sponsored_box.h"
-#include "boxes/delete_messages_box.h"
-#include "boxes/moderate_messages_box.h"
-#include "boxes/report_messages_box.h"
-#include "boxes/send_gif_with_caption_box.h"
-#include "boxes/sticker_set_box.h"
-#include "boxes/translate_box.h"
-#include "chat_helpers/message_field.h"
-#include "chat_helpers/emoji_interactions.h"
-#include "history/history_widget.h"
-#include "history/view/history_view_translate_tracker.h"
-#include "history/view/history_view_read_metrics_tracker.h"
-#include "base/platform/base_platform_info.h"
-#include "base/qt/qt_common_adapters.h"
-#include "base/qt/qt_key_modifiers.h"
-#include "base/unixtime.h"
-#include "base/call_delayed.h"
-#include "main/main_app_config.h"
-#include "main/main_session.h"
-#include "main/main_session_settings.h"
+#include "window/window_session_controller.h"
+
 #include "main/session/send_as_peers.h"
-#include "mainwidget.h"
-#include "iv/editor/iv_editor_session.h"
-#include "iv/iv_rich_message_html_export.h"
-#include "menu/menu_item_download_files.h"
-#include "menu/menu_item_rate_transcribe.h"
-#include "menu/menu_item_rate_transcribe_session.h"
-#include "menu/menu_timecode_action.h"
-#include "menu/menu_sponsored.h"
-#include "core/application.h"
 #include "facades.h"
-#include "apiwrap.h"
-#include "api/api_attached_stickers.h"
 #include "api/api_common.h"
-#include "api/api_suggest_post.h"
-#include "api/api_stickers_creator.h"
-#include "api/api_toggling_media.h"
-#include "media/player/media_player_instance.h"
-#include "api/api_who_reacted.h"
-#include "api/api_views.h"
-#include "ui/accessible/ui_accessible_item.h"
-#include "lang/lang_keys.h"
-#include "data/components/factchecks.h"
-#include "data/components/sponsored_messages.h"
 #include "data/data_saved_music.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_document.h"
 #include "data/data_photo.h"
-#include "data/data_channel.h"
 #include "data/data_forum_topic.h"
 #include "data/data_photo_media.h"
 #include "data/data_peer_values.h"
-#include "data/data_chat.h"
 #include "data/data_user.h"
 #include "data/data_message_reaction_id.h"
 #include "data/data_messages.h"
@@ -141,18 +141,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_file_click_handler.h"
 #include "data/data_file_hash.h"
 #include "data/data_histories.h"
-#include "data/data_changes.h"
 #include "dialogs/ui/dialogs_video_userpic.h"
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
 
-#include <QtGui/QClipboard>
-#include <QtWidgets/QApplication>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMimeData>
 #include <api/api_sending.h>
+#include <QtGui/QClipboard>
+#include <QtGui/QPainter>
+#include <QtWidgets/QApplication>
 
 namespace {
 
@@ -400,7 +400,10 @@ HistoryInner::HistoryInner(
 , _migrated(history->migrateFrom())
 , _translateTracker(std::make_unique<HistoryView::TranslateTracker>(history))
 , _readMetricsTracker(std::make_unique<HistoryView::ReadMetricsTracker>(
-	_peer))
+	&_peer->session(),
+	[surface = HistoryView::ChatReadSurface(_peer)](not_null<HistoryItem*>) {
+		return Api::ReadMetricTag{ .surface = surface };
+	}))
 , _pathGradient(
 	HistoryView::MakePathShiftGradient(
 		controller->chatStyle(),
@@ -450,6 +453,7 @@ HistoryInner::HistoryInner(
 	) | rpl::on_next([=] {
 		registerReadMetricsActivity();
 	}, lifetime());
+	_readMetricsTracker->registerActivity(); // Opening counts.
 	_controller->gifPauseLevelChanged(
 	) | rpl::on_next([=] {
 		if (!elementAnimationsPaused()) {
@@ -1411,7 +1415,7 @@ auto HistoryInner::selectedItemsForExport() const
 }
 
 void HistoryInner::paintEmpty(
-		Painter &p,
+		QPainter &p,
 		not_null<const Ui::ChatStyle*> st,
 		int width,
 		int height) {
@@ -1447,9 +1451,7 @@ void HistoryInner::startEffectOnRead(not_null<HistoryItem*> item) {
 void HistoryInner::paintEvent(QPaintEvent *e) {
 	const auto overlapped = _controller->contentOverlapped(this, e);
 	const auto pendingResized = hasPendingResizedItems();
-	_readMetricsTracker->setScreenActive(!overlapped
-		&& !pendingResized
-		&& _widget->markingContentsRead());
+	refreshReadMetricsScreen();
 	if (overlapped || pendingResized) {
 		return;
 	} else if (_recountedAfterPendingResizedItems) {
@@ -1457,7 +1459,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		mouseActionUpdate();
 	}
 
-	Painter p(this);
+	auto p = QPainter(this);
 	auto clip = e->rect();
 
 	auto context = preparePaintContext(clip);
@@ -2319,7 +2321,7 @@ void HistoryInner::mouseActionStart(
 		const auto validStartPoint = ((screenPos - _trippleClickPoint)
 			.manhattanLength() < QApplication::startDragDistance());
 		StateRequest request;
-		request.flags = Ui::Text::StateRequest::Flag::LookupSymbol;
+		request.flags |= Ui::Text::StateRequest::Flag::LookupSymbol;
 		dragState = mouseActionView->textState(_dragStartPosition, request);
 		if (_trippleClickTimer.isActive()
 			&& validStartPoint
@@ -2351,7 +2353,9 @@ void HistoryInner::mouseActionStart(
 							mouseActionView->selectionFromStates(
 								_mouseTextAnchor,
 								dragState,
-								_mouseSelectType));
+								HistoryView::MouseTextSelectType(
+									_mouseSelectType,
+									_mouseTextAnchor)));
 						_mouseAction = MouseAction::Selecting;
 					} else if (!hasSelectRestriction()) {
 						_mouseAction = MouseAction::PrepareSelect;
@@ -2431,8 +2435,9 @@ std::unique_ptr<QMimeData> HistoryInner::prepareDrag() {
 		if (uponSelected && !_controller->adaptive().isOneColumn()) {
 			auto selectedState = getSelectionState();
 			if (selectedState.count > 0 && selectedState.count == selectedState.canForwardCount) {
-				session().data().setMimeForwardIds(getSelectedForwardItems());
-				mimeData->setData(u"application/x-td-forward"_q, "1");
+				session().data().setMimeForwardIds(
+					mimeData.get(),
+					getSelectedForwardItems());
 			}
 		}
 		return mimeData;
@@ -2488,16 +2493,23 @@ std::unique_ptr<QMimeData> HistoryInner::prepareDrag() {
 			}
 		}
 
-		if (forwardIds.empty()
+		auto result = std::make_unique<QMimeData>();
+		const auto hasText = !uponSelected
+			&& (_mouseCursorState == CursorState::Date)
+			&& HistoryView::FillDragMimeWithMessageText(
+				result.get(),
+				pressedItem);
+		if (!hasText
+			&& forwardIds.empty()
 			&& urls.isEmpty()
 			&& photoData.image.isNull()) {
 			return nullptr;
 		}
 
-		auto result = std::make_unique<QMimeData>();
 		if (!forwardIds.empty()) {
-			session().data().setMimeForwardIds(std::move(forwardIds));
-			result->setData(u"application/x-td-forward"_q, "1");
+			session().data().setMimeForwardIds(
+				result.get(),
+				std::move(forwardIds));
 		}
 		if (!urls.isEmpty()) {
 			result->setUrls(urls);
@@ -2511,6 +2523,11 @@ std::unique_ptr<QMimeData> HistoryInner::prepareDrag() {
 }
 
 void HistoryInner::performDrag() {
+	// Fades started below must tick inside the drag's nested event loop.
+	Ui::Animations::Manager::SetScheduleWithInvokeQueued(true);
+	const auto guard = gsl::finally([] {
+		Ui::Animations::Manager::SetScheduleWithInvokeQueued(false);
+	});
 	if (auto mimeData = prepareDrag()) {
 		// This call enters event loop and can destroy any QObject.
 		_reactionsManager->updateButton({});
@@ -2645,12 +2662,18 @@ void HistoryInner::mouseActionFinish(
 			: _mouseActionItem
 			? _mouseActionItem->fullId()
 			: FullMsgId();
-		const auto weak = base::make_weak(_controller);
+		auto context = prepareClickHandlerContext(pressedItemId);
+		context.preview = _linkPreview.handlers(
+			this,
+			_scroll,
+			_controller,
+			{ _history->peer->amMonoforumAdmin() ? nullptr : _history.get() },
+			screenPos);
 		mouseActionCancel();
 		ActivateClickHandler(
 			window(),
 			activated,
-			prepareClickContext(button, pressedItemId));
+			{ button, QVariant::fromValue(std::move(context)) });
 		return;
 	}
 	if (needItemSelectionToggle) {
@@ -3449,8 +3472,14 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 	};
 
-	const auto addUnpinSelectedAction = [&] {
-		auto ids = Window::MessagesToUnpin(session, getSelectedItems());
+	const auto addPinSelectedActions = [&] {
+		const auto selected = getSelectedItems();
+		AddPinSelectedMessagesAction(
+			_menu.get(),
+			controller,
+			selected,
+			crl::guard(this, [=] { _widget->clearSelected(); }));
+		auto ids = Window::MessagesToUnpin(session, selected);
 		if (ids.empty()) {
 			return;
 		}
@@ -3561,7 +3590,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					_widget->confirmDeleteSelected();
 				}, &st::menuIconDelete);
 			}
-			addUnpinSelectedAction();
+			addPinSelectedActions();
 			if (selectedState.count > 0 && !hasCopyRestrictionForSelected()) {
 				Menu::AddDownloadFilesAction(
 					_menu,
@@ -3964,12 +3993,11 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}, &st::menuIconLink);
 		}
 		if (sponsored) {
-			const auto hasAbout = ranges::any_of(
-				_menu->actions(),
-				[about = tr::lng_sponsored_menu_revenued_about(tr::now)](
-						const QAction *action) {
-					return action->text() == about;
-				});
+			const auto about = tr::lng_sponsored_menu_revenued_about(tr::now);
+			const auto hasAbout = ranges::contains(
+				_menu->items(),
+				about,
+				&Ui::Menu::ItemBase::text);
 			if (!hasAbout) {
 				if (!_menu->empty()) {
 					_menu->addSeparator(&st::expandedMenuSeparator);
@@ -4013,7 +4041,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					_widget->confirmDeleteSelected();
 				}, &st::menuIconDelete);
 			}
-			addUnpinSelectedAction();
+			addPinSelectedActions();
 			if (selectedState.count > 0 && !hasCopyRestrictionForSelected()) {
 				Menu::AddDownloadFilesAction(
 					_menu,
@@ -4213,7 +4241,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	if (_dragStateItem) {
 		const auto view = viewByItem(_dragStateItem);
 		const auto textItem = view ? view->textItem() : _dragStateItem;
-		const auto wasAmount = _menu->actions().size();
+		const auto wasAmount = _menu->items().size();
 		HistoryView::AddEmojiPacksAction(
 			_menu,
 			textItem ? textItem : _dragStateItem,
@@ -4222,7 +4250,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		//if (_dragStateItem->media() != nullptr && _dragStateItem->media()->document() != nullptr) {
 		//	HistoryView::AddStickerSetOwnerActions(_menu, _dragStateItem->media()->document(), _dragStateItem);
 		//}
-		const auto added = (_menu->actions().size() > wasAmount);
+		const auto added = (_menu->items().size() > wasAmount);
 		HistoryView::AddSelectRestrictionAction(
 			_menu,
 			textItem ? textItem : _dragStateItem,
@@ -4814,12 +4842,12 @@ void HistoryInner::keyPressEvent(QKeyEvent *e) {
 	} else if (HistoryView::IsCopyWithImageTextShortcut(e, &session())
 		&& canCopySelected()) {
 		copySelectedText(true);
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	} else if (e->key() == Qt::Key_E
 		&& e->modifiers().testFlag(Qt::ControlModifier)
 		&& !showCopyRestrictionForSelected()) {
 		TextUtilities::SetClipboardText(getSelectedText(), QClipboard::FindBuffer);
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 	} else if (e == QKeySequence::Delete || e->key() == Qt::Key_Backspace) {
 		auto selectedState = getSelectionState();
 		if (selectedState.count > 0
@@ -4857,12 +4885,17 @@ void HistoryInner::markReadMetricsStale() {
 }
 
 void HistoryInner::registerReadMetricsActivity() {
-	if (_widget->markingContentsRead()) {
+	if (_widget->countingReads()) {
 		_readMetricsTracker->registerActivity();
 	}
 }
 
+void HistoryInner::refreshReadMetricsScreen() {
+	_readMetricsTracker->setScreenActive(_widget->countingReads());
+}
+
 void HistoryInner::checkActivation() {
+	refreshReadMetricsScreen();
 	if (!_widget->markingMessagesRead()) {
 		return;
 	}
@@ -5076,7 +5109,6 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	_visibleAreaTop = top;
 	_visibleAreaBottom = bottom;
 	markReadMetricsStale();
-	registerReadMetricsActivity();
 	const auto visibleAreaHeight = bottom - top;
 
 	// if history has pending resize events we should not update scrollTopItem
@@ -6198,7 +6230,9 @@ void HistoryInner::mouseActionUpdate() {
 					view->selectionFromStates(
 						_mouseTextAnchor,
 						dragState,
-						_mouseSelectType));
+						HistoryView::MouseTextSelectType(
+							_mouseSelectType,
+							_mouseTextAnchor)));
 				updateDragSelection(nullptr, nullptr, false);
 			} else {
 				auto selectingDown = (itemTop(_mouseActionItem) < itemTop(item)) || (_mouseActionItem == item && _dragStartPosition.y() < m.y());

@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "info/info_content_widget.h"
 #include "info/media/info_media_widget.h"
 #include "base/object_ptr.h"
 
@@ -15,6 +14,7 @@ namespace Ui {
 class SettingsSlider;
 class PlainShadow;
 } // namespace Ui
+#include "info/info_content_widget.h"
 
 namespace Ui {
 class SearchFieldController;

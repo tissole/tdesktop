@@ -109,7 +109,7 @@ private:
 		not_null<Ui::VerticalLayout*> container);
 	void addLocationLabel(
 		not_null<Ui::VerticalLayout*> container);
-	void addFormatAndLocationLabel(
+	void addFormatAndLocation(
 		not_null<Ui::VerticalLayout*> container);
 	not_null<Ui::Checkbox*> addLimitsLabel(
 		not_null<Ui::VerticalLayout*> container);
@@ -117,7 +117,6 @@ private:
 		not_null<Ui::VerticalLayout*> container,
 		not_null<Ui::Checkbox*> dateBox);
 	void chooseFolder();
-	void chooseFormat();
 	void refreshButtons(
 		not_null<Ui::RpWidget*> container,
 		bool canStart);
