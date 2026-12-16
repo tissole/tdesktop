@@ -13,7 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_domain.h"
 #include "core/click_handler_types.h" // kDocumentFilenameTooltipProperty.
 #include "history/history_item_helpers.h"
-#include "base/unixtime.h"#include "data/data_document.h"
+#include "base/unixtime.h"
+#include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "core/application.h"
 #include "data/data_download_manager.h"

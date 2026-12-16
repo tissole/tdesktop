@@ -52,6 +52,8 @@ constexpr auto kReportDeliveriesPerRequest = 50;
 constexpr auto kDialogRequestPause = crl::time(3000);
 constexpr auto kDialogFloodPause = crl::time(3000);
 constexpr auto kDialogRequestMaxPeers = 100;
+constexpr auto kDialogWindowMaxPeers = 200;
+constexpr auto kDialogWindow = crl::time(31'000);
 
 } // namespace
 
@@ -199,6 +201,7 @@ void Histories::clearAll() {
 	_dialogRequests.clear();
 	_dialogRequestsPending.clear();
 	_externalDialogRequests.clear();
+	_dialogRequestLog.clear();
 	_dialogRequestsTimer.cancel();
 	_dialogRequestsNextAt = 0;
 	_dialogListRequestsInFlight = 0;
@@ -493,6 +496,12 @@ void Histories::sendDialogRequests() {
 		return;
 	}
 	if (!_externalDialogRequests.empty()) {
+		const auto wait = dialogRequestWait(1);
+		if (wait > 0) {
+			_dialogRequestsNextAt = now + wait;
+			_dialogRequestsTimer.callOnce(wait);
+			return;
+		}
 		sendExternalDialogRequest();
 		return;
 	}
@@ -510,6 +519,18 @@ void Histories::sendDialogRequests() {
 		state->postponedRequestEntry = true;
 		return false;
 	}) | ranges::to_vector;
+
+	const auto planned = std::min(
+		int(histories.size()) + int(_dialogFolderRequestsPending.size()),
+		kDialogRequestMaxPeers);
+	if (planned > 0) {
+		const auto wait = dialogRequestWait(planned);
+		if (wait > 0) {
+			_dialogRequestsNextAt = now + wait;
+			_dialogRequestsTimer.callOnce(wait);
+			return;
+		}
+	}
 
 	auto sentHistories = std::vector<not_null<History*>>();
 	auto sentFolders = std::vector<not_null<Data::Folder*>>();
@@ -590,7 +611,9 @@ void Histories::sendDialogRequests() {
 		}
 	};
 
+	const auto peersCount = int(peers.size());
 	_dialogRequestInFlight = true;
+	noteDialogRequestSent(peersCount);
 	session().api().request(MTPmessages_GetPeerDialogs(
 		MTP_vector(std::move(peers))
 	)).done([=](const MTPmessages_PeerDialogs &result) {
@@ -603,6 +626,7 @@ void Histories::sendDialogRequests() {
 		_dialogRequestInFlight = false;
 		const auto wait = FloodWaitSeconds(error.type());
 		if (wait > 0) {
+			_dialogRequestLog.clear();
 			_dialogRequestsNextAt = crl::now()
 				+ crl::time(wait) * 1000
 				+ kDialogFloodPause;
@@ -612,7 +636,42 @@ void Histories::sendDialogRequests() {
 			finalize();
 		}
 		postponeRequestDialogEntries();
-	}).send();
+	}).handleFloodErrors().send();
+}
+
+crl::time Histories::dialogRequestWait(int peers) const {
+	const auto now = crl::now();
+	auto used = 0;
+	for (const auto &[at, count] : _dialogRequestLog) {
+		if (at + kDialogWindow > now) {
+			used += count;
+		}
+	}
+	if (used + peers <= kDialogWindowMaxPeers) {
+		return 0;
+	}
+	auto total = used + peers;
+	auto wait = crl::time(0);
+	for (const auto &[at, count] : _dialogRequestLog) {
+		if (at + kDialogWindow <= now) {
+			continue;
+		}
+		total -= count;
+		wait = at + kDialogWindow - now;
+		if (total <= kDialogWindowMaxPeers) {
+			break;
+		}
+	}
+	return (wait > 0) ? wait : crl::time(100);
+}
+
+void Histories::noteDialogRequestSent(int peers) {
+	const auto now = crl::now();
+	while (!_dialogRequestLog.empty()
+		&& _dialogRequestLog.front().first + kDialogWindow <= now) {
+		_dialogRequestLog.pop_front();
+	}
+	_dialogRequestLog.emplace_back(now, peers);
 }
 
 void Histories::sendExternalDialogRequest() {
@@ -623,6 +682,7 @@ void Histories::sendExternalDialogRequest() {
 	}
 	const auto &request = _externalDialogRequests.front();
 	_dialogRequestInFlight = true;
+	noteDialogRequestSent(1);
 	session().api().request(MTPmessages_GetPeerDialogs(
 		MTP_vector<MTPInputDialogPeer>(
 			1,
@@ -643,6 +703,7 @@ void Histories::sendExternalDialogRequest() {
 		_dialogRequestInFlight = false;
 		const auto wait = FloodWaitSeconds(error.type());
 		if (wait > 0) {
+			_dialogRequestLog.clear();
 			_dialogRequestsNextAt = crl::now()
 				+ crl::time(wait) * 1000
 				+ kDialogFloodPause;
@@ -658,7 +719,7 @@ void Histories::sendExternalDialogRequest() {
 			}
 		}
 		postponeRequestDialogEntries();
-	}).send();
+	}).handleFloodErrors().send();
 }
 
 void Histories::dialogEntryApplied(not_null<History*> history) {

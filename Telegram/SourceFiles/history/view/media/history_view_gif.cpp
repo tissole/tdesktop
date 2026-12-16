@@ -53,7 +53,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_download_manager.h"
 #include "bot_use/bot_use_manager.h"
 #include "media/media_common.h"
-#include "storage/storage_account.h"#include "ui/chat/attach/attach_prepare.h"
+#include "storage/storage_account.h"
+#include "ui/chat/attach/attach_prepare.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/spoiler_mess.h"
 #include "ui/image/image.h"
@@ -1042,7 +1043,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 			p.setFont(st::normalFont);
 			const auto drawnStatusText = editedGlyph + _statusText;
 			p.setPen(st->msgDateImgFg());
-			p.drawTextLeft(statusX, statusY, width(), drawnStatusText, statusW - 2 * st::msgDateImgPadding.x());
+			Ui::DrawTextLeft(p, statusX, statusY, width(), drawnStatusText, statusW - 2 * st::msgDateImgPadding.x());
 			if (mediaUnread) {
 				p.setPen(Qt::NoPen);
 				p.setBrush(st->msgServiceFg());

@@ -831,12 +831,13 @@ bool ShareBox::showForwardMenu(not_null<Ui::IconButton*> button) {
 		auto item = base::make_unique_q<ForwardOptionItem>(
 			_topMenu->menu(),
 			st::popupMenuWithIcons.menu,
-			new QAction(QString(), _topMenu->menu()),
+			QString(),
+			[=] {},
 			nullptr,
 			nullptr);
 		std::move(
 			text
-		) | rpl::on_next([action = item->action()](QString text) {
+		) | rpl::on_next([action = item.get()](QString text) {
 			action->setText(text);
 		}, item->lifetime());
 		item->init(checked);
@@ -1034,6 +1035,7 @@ void ShareBox::createButtons() {
 	if (_topics && !_topics->community()) {
 		addButton(tr::lng_create_group_back(), [=] { _topics->dismiss(); });
 		return;
+	}
 	if (_descriptor.forwardOptions.show) {
 		const auto moreButton = addTopButton(st::infoTopBarMenu);
 		moreButton->setClickedCallback(

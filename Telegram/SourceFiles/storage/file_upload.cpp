@@ -44,6 +44,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "main/main_account.h"
 #include "storage/storage_account.h"
+#include "storage/localimageloader.h"
+#include "storage/storage_folder_archive.h"
 #include "apiwrap.h"
 #include "lang/lang_keys.h"
 #include "styles/style_layers.h"
@@ -1158,13 +1160,6 @@ std::optional<uchar> Uploader::chooseDcIndexForNextRequest(
 }
 
 Uploader::Entry *Uploader::chooseEntryForNextRequest() {
-	if (!_pendingFromRemovedDcIndices.empty()) {
-		const auto itemId = _pendingFromRemovedDcIndices.front().itemId;
-		const auto i = ranges::find(_queue, itemId, &Entry::itemId);
-		if (i != end(_queue) && !i->paused) {
-			return &*i;
-		}
-	}
 	for (auto i = begin(_queue); i != end(_queue); ++i) {
 		if (i->paused || i->preparing) {
 			continue;
@@ -1179,12 +1174,6 @@ Uploader::Entry *Uploader::chooseEntryForNextRequest() {
 
 auto Uploader::sendPart(not_null<Entry*> entry, uchar dcIndex)
 -> SendResult {
-	if (!_pendingFromRemovedDcIndices.empty()
-		&& _pendingFromRemovedDcIndices.front().itemId == entry->itemId) {
-		return sendPendingPart(entry, dcIndex);
-	}
-	// Pending parts of a paused entry wait until it resumes; the current
-	// entry simply sends its own next part instead.
 	return (entry->partsSent < entry->parts->size())
 		? sendSlicedPart(entry, dcIndex)
 		: sendDocPart(entry, dcIndex);

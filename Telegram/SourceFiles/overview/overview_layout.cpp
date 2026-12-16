@@ -619,7 +619,6 @@ void Photo::paint(
 		p.setPen(st::windowBoldFg);
 		_footerName.drawLeftElided(p, left, nameTop, avail, _width);
 		p.setPen(st::windowSubTextFg);
-		p.setTextPalette(st::defaultTextPalette);
 		_footerDetails.drawLeftElided(
 			p,
 			left,
@@ -634,7 +633,7 @@ bool Photo::elementsAnimating() const {
 }
 
 void Photo::paintSideRow(
-		Painter &p,
+		QPainter &p,
 		const QRect &clip,
 		TextSelection selection,
 		const PaintContext *context) {
@@ -2026,10 +2025,10 @@ void Document::paint(
 			? _status.text()
 			: u"%1 · %2"_q.arg(_status.text(), _statusSuffix);
 		if (botActive) {
-			p.drawTextLeft(nameleft, statustop, _width,
+			Ui::DrawTextLeft(p, nameleft, statustop, _width,
 				Ui::FormatDownloadText(botState->ready, botState->total));
 		} else {
-			p.drawTextLeft(nameleft, statustop, _width, status);
+			Ui::DrawTextLeft(p, nameleft, statustop, _width, status);
 		}
 		if (isSong && showBotArrow) {
 			const auto botDateText = u" \u2022 "_q + _date;
@@ -2039,7 +2038,7 @@ void Document::paint(
 				? st::mediaInFgSelected
 				: st::mediaInFg);
 			if (!botActive) {
-				p.drawTextLeft(botDateX, statustop, _width, botDateText);
+				Ui::DrawTextLeft(p, botDateX, statustop, _width, botDateText);
 			}
 			const auto arrowSize = st::historyAudioDownloadSize;
 			const auto arrowX = _width - arrowSize - st::msgPadding.right();
@@ -2073,7 +2072,7 @@ void Document::paint(
 			: st::normalFont);
 		p.setPen(st::mediaInFg);
 		if (!botActive) {
-			p.drawTextLeft(nameleft, datetop, _width, _date, _datew);
+			Ui::DrawTextLeft(p, nameleft, datetop, _width, _date, _datew);
 		}
 		if (showBotArrow) {
 			const auto arrowSize = st::historyAudioDownloadSize;
@@ -2697,7 +2696,7 @@ QRect ForwardSummary::buttonRect() const {
 }
 
 void ForwardSummary::paint(
-		Painter &p,
+		QPainter &p,
 		const QRect &clip,
 		TextSelection selection,
 		const PaintContext *context) {

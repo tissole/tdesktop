@@ -130,6 +130,8 @@ private:
 	void finishSent(Data::MessagePosition till);
 	void sendFail();
 	void requestRefresh(const base::flat_set<PeerId> &channels);
+	void postponeRefresh();
+	void sendRefresh();
 	void refreshDone(
 		const SentUnread &sent,
 		const MTPmessages_PeerDialogs &result);
@@ -141,7 +143,10 @@ private:
 	Read _pending;
 	Read _sent;
 	mtpRequestId _requestId = 0;
-	int _refreshesLeft = 0;
+	std::vector<PeerId> _refreshPeers;
+	base::Timer _refreshTimer;
+	crl::time _refreshNextAt = 0;
+	bool _refreshInFlight = false;
 	base::Timer _retryTimer;
 	crl::time _retryDelay = 0;
 	rpl::event_stream<Data::MessagePosition> _readTillChanges;

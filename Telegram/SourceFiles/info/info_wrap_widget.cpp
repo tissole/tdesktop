@@ -52,7 +52,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
-#include "mtproto/mtproto_config.h"#include "styles/style_chat.h" // popupMenuExpandedSeparator
+#include "mtproto/mtproto_config.h"
+#include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
 

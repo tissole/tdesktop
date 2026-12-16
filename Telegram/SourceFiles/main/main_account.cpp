@@ -25,7 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/serialize_common.h"
 #include "storage/serialize_peer.h"
 #include "storage/storage_account.h"
-#include "storage/storage_domain.h" // Storage::StartResult.#include "tgw/tgw_storage.h"
+#include "storage/storage_domain.h" // Storage::StartResult.
+#include "tgw/tgw_storage.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
 

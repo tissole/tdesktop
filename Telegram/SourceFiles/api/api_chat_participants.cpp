@@ -886,7 +886,7 @@ void ChatParticipants::sendSelfRetries() {
 		sendSelfRequest(channel, news);
 	}
 	if (!_selfRetries.empty()) {
-		auto earliest = crl::time(kDurationMax);
+		auto earliest = crl::time(std::numeric_limits<int>::max());
 		for (const auto &[retryChannel, retry] : _selfRetries) {
 			accumulate_min(earliest, retry.at);
 		}

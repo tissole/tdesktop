@@ -156,7 +156,7 @@ private:
 
 	std::unique_ptr<QFile> files[LogDataCount];
 
-	int32 parts[LogDataCount] = { -1, -1, -1 };
+	int32 part = -1;
 	int _pendingWrites[LogDataCount] = {};
 
 	bool reopen(LogDataType type, int32 dayIndex, const QString &postfix) {

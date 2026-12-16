@@ -318,7 +318,7 @@ void ThemeDocument::draw(QPainter &p, const PaintContext &context) const {
 			// Prepend edited glyph for consistency; use the message item from parent()
 			const auto statusText = editedGlyph + _statusText;
 			p.setPen(st->msgDateImgFg());
-			p.drawTextLeft(statusX, statusY, width(), statusText, statusW - 2 * st::msgDateImgPadding.x());
+			Ui::DrawTextLeft(p, statusX, statusY, width(), statusText, statusW - 2 * st::msgDateImgPadding.x());
 		}
 		if ((radial || (!loaded && !_data->loading()))
 			&& (_parent->context() != Context::MediaEditor)) {

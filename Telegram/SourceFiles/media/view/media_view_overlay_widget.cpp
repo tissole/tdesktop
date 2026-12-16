@@ -2277,6 +2277,7 @@ void OverlayWidget::refreshPollVotersWidgetGeometry() {
 
 void OverlayWidget::fillContextMenuActions(
 		const Ui::Menu::MenuCallback &addAction,
+		std::optional<QPoint> position) {
 	// If context menu is on caption, add caption-specific options
 	if (_contextMenuOnCaption && !_caption.isEmpty()) {
 		if (!_captionSelection.empty()) {
@@ -2296,8 +2297,7 @@ void OverlayWidget::fillContextMenuActions(
 		// For caption context menu, we're done - no other options needed
 		return;
 	}
-	
-		std::optional<QPoint> position) {
+
 	if (_gallery && _index) {
 		const auto item = _gallery->media[*_index];
 		const auto invoke = [=](Fn<void(GalleryMedia)> action) {
@@ -9080,8 +9080,6 @@ void OverlayWidget::handleMouseMove(QPoint position) {
 		return;
 	}
 	
-	if (_recognition.selecting()) {
-		if (!_recognition.dragged()
 	if (activeRecognition().selecting()) {
 		if (!activeRecognition().dragged()
 			&& ((position - _mStart).manhattanLength()

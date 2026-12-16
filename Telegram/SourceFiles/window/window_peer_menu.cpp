@@ -7,7 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
 
-#include "bulk_forward/bulk_forward_entry.h"#include "api/api_chat_participants.h"
+#include "bulk_forward/bulk_forward_entry.h"
+#include "api/api_chat_participants.h"
 #include "api/api_communities.h"
 #include "api/api_global_privacy.h"
 #include "base/random.h"
@@ -68,7 +69,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/notify/data_notify_settings.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_changes.h"
-#include "data/data_document.h"#include "data/data_file_origin.h"
+#include "data/data_document.h"
+#include "data/data_file_origin.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"

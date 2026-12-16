@@ -62,7 +62,7 @@ public:
 	virtual void setTopOverlay(int height) {
 	}
 
-	// Painter is translated to tab widget origin, clipped to filler.
+	// QPainter is translated to tab widget origin, clipped to filler.
 	virtual void paintOverflow(QPainter &p) {
 	}
 

@@ -55,7 +55,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "settings/sections/settings_premium.h"
 #include "enhanced_forward.h"
-#include "ui/vertical_list.h"#include "styles/style_boxes.h"
+#include "ui/vertical_list.h"
+#include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 

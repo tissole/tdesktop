@@ -289,7 +289,7 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *event) override {
-		Painter p(this);
+		QPainter p(this);
 		p.fillRect(rect(), st::layerBg);
 	}
 
@@ -302,7 +302,7 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *event) override {
-		Painter p(this);
+		QPainter p(this);
 		p.fillRect(rect(), st::boxBg);
 	}
 

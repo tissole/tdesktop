@@ -9,7 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <rpl/flatten_latest.h>
 #include "boxes/abstract_box.h"
-#include "chat_scan/chat_scan_index.h"#include "data/data_forum_topic.h"
+#include "chat_scan/chat_scan_index.h"
+#include "data/data_forum_topic.h"
 #include "data/data_peer.h"
 #include "info/media/info_media_buttons.h"
 #include "info/media/info_media_empty_widget.h"

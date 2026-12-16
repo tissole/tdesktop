@@ -38,6 +38,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_photo.h"
 #include "history/view/media/history_view_document.h"
 #include "history/view/media/history_view_gif.h"
+#include "lang/lang_keys.h"
+#include "lang/lang_tag.h"
 
 #include <QtGui/QPainter>
 
@@ -106,7 +108,7 @@ int GroupedMedia::partRowCount(int index) const {
 }
 
 void GroupedMedia::drawMessageIdInfo(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		const QRect &itemGeometry,
 		not_null<HistoryItem*> item, int rightShift, int badgeSize, bool compact) const {
@@ -195,7 +197,7 @@ GroupedMedia::GroupedMedia(
 		) | ranges::views::transform([](const std::unique_ptr<Data::Media> &v) {
 			return v.get();
 		}) | ranges::views::take(kMaxSize);
-	const auto result = applyGroup(truncated);
+	applyGroup(truncated);
 
 	Ensures(!_parts.empty());
 }
@@ -209,7 +211,7 @@ GroupedMedia::GroupedMedia(
 		) | ranges::views::transform([](not_null<HistoryItem*> item) {
 			return item->media();
 		}) | ranges::views::take(kMaxSize);
-	const auto result = applyGroup(medias);
+	applyGroup(medias);
 
 	Ensures(!_parts.empty());
 }
@@ -441,6 +443,7 @@ QSize GroupedMedia::countCurrentSize(int newWidth) {
 
 		const auto textHeight = st::messageTextStyle.font->height;
 		const auto uniformCaptionHeight = 4 + textHeight + 5; // 4px top + text height + 5px bottom
+		const auto spacing = st::historyGroupSkip;
 
 		int captionsCount = 0;
 		for (const auto &part : _parts) {
@@ -1266,7 +1269,7 @@ void GroupedMedia::draw(QPainter &p, const PaintContext &context) const {
 
 			const auto captionLeft = captionRect.left() + padding.left();
 			const auto captionTop = captionRect.top() + verticalOffset;
-			_parent->prepareCustomEmojiPaint(p, context, part._captionText);
+			_parent->prepareCustomEmojiPaint(part._captionText);
 
 			part._captionText.draw(p, {
 				.position = QPoint(captionLeft, captionTop),
@@ -2114,7 +2117,6 @@ auto GroupedMedia::getBubbleSelectionIntervals(
 		return {};
 	}
 	auto result = std::vector<Ui::BubbleSelectionInterval>();
-	const auto groupPadding = groupedPadding();
 
 	for (const auto &part : _parts) {
 		if (!IsGroupItemSelection(selection, part.groupIndex)) {			continue;
@@ -2192,8 +2194,6 @@ bool GroupedMedia::applyGroup(const DataMediaRange &medias) {
 			_mode = Mode::Column;
 			break;
 		}
-	}
-	for (const auto media : medias) {
 	}
 	auto index = 0;
 	for (const auto media : medias) {

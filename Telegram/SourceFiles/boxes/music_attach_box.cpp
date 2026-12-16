@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/music_attach_box.h"
 
+#include "core/click_handler_types.h"
+
 #include "api/api_common.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"

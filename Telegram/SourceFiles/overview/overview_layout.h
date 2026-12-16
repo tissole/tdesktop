@@ -7,7 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include <functional>#include "core/click_handler_types.h"
+#include <functional>
+#include "core/click_handler_types.h"
 #include "layout/layout_document_generic_preview.h"
 #include "layout/layout_item_base.h"
 #include "media/clip/media_clip_reader.h"
@@ -258,7 +259,7 @@ private:
 	void setPixFrom(not_null<Image*> image);
 	void requestGoodPix();
 	void paintSideRow(
-		Painter &p,
+		QPainter &p,
 		const QRect &clip,
 		TextSelection selection,
 		const PaintContext *context);
@@ -627,7 +628,7 @@ public:
 		const style::OverviewFileLayout &st);
 
 	void initDimensions() override;
-	void paint(Painter &p, const QRect &clip, TextSelection selection, const PaintContext *context) override;
+	void paint(QPainter &p, const QRect &clip, TextSelection selection, const PaintContext *context) override;
 	[[nodiscard]] bool elementsAnimating() const override;
 	TextState getState(
 		QPoint point,

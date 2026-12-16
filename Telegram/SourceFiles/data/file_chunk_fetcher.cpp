@@ -489,9 +489,12 @@ void FileChunkFetcher::closeIdleSessions() {
 			++i;
 			continue;
 		}
-		_session->account().mtp().stopSession(dcId);
-		_seenCuts.erase(dcId);
-		i = _loads.erase(i);
+		if (_session->account().mtp().killSessionIfIdle(dcId)) {
+			_seenCuts.erase(dcId);
+			i = _loads.erase(i);
+		} else {
+			++i;
+		}
 	}
 	scheduleIdleCheck();
 }

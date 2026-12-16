@@ -597,9 +597,6 @@ auto Instance::Private::floodDelayedRequests() const
 	return _floodDelayedRequests.events();
 }
 
-rpl::producer<mtpRequestId> Instance::Private::floodDelayedRequests() const {
-	return _floodDelayedRequests.events();
-}
 
 rpl::producer<> Instance::Private::frozenErrorReceived() const {
 	return _frozenErrorReceived.events();
@@ -2165,10 +2162,6 @@ rpl::producer<ShiftedDcId> Instance::restartsByTimeout() const {
 rpl::producer<mtpRequestId> Instance::nonPremiumDelayedRequests() const {
 	return _private->nonPremiumDelayedRequests();
 }
-rpl::producer<mtpRequestId> Instance::floodDelayedRequests() const {
-	return _private->floodDelayedRequests();
-}
-
 rpl::producer<mtpRequestId> Instance::floodDelayedRequests() const {
 	return _private->floodDelayedRequests();
 }

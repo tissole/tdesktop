@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 
 #include <deque>
+#include <utility>
 
 class History;
 class HistoryItem;
@@ -234,6 +235,8 @@ private:
 	[[nodiscard]] bool postponeHistoryRequest(const State &state) const;
 	[[nodiscard]] bool postponeEntryRequest(const State &state) const;
 	void postponeRequestDialogEntries();
+	[[nodiscard]] crl::time dialogRequestWait(int peers) const;
+	void noteDialogRequestSent(int peers);
 
 	void sendDialogRequests();
 	void sendExternalDialogRequest();
@@ -264,6 +267,7 @@ private:
 		not_null<History*>,
 		std::vector<Fn<void()>>> _dialogRequestsPending;
 	std::deque<ExternalDialogRequest> _externalDialogRequests;
+	std::deque<std::pair<crl::time, int>> _dialogRequestLog;
 	crl::time _dialogRequestsNextAt = 0;
 	int _dialogListRequestsInFlight = 0;
 	bool _dialogRequestInFlight = false;

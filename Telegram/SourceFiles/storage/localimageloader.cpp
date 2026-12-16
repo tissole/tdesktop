@@ -38,7 +38,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/clip/media_clip_reader.h"
 #include "media/media_video_encode.h"
 #include "mtproto/facade.h"
-#include "ui/image/image.h"#include "storage/file_download.h"
+#include "ui/image/image.h"
+#include "storage/file_download.h"
 #include "storage/storage_folder_archive.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/boxes/confirm_box.h"
@@ -1785,7 +1786,7 @@ Data::UlResumeRecord MakeUlResumeRecord(
 	result.filename = file.filename;
 	result.filemime = file.filemime;
 	result.filesize = file.filesize;
-	result.silent = file.to.options.silent;
+	result.silent = file.to.options.silent.value_or(false);
 	result.noForwards = file.to.options.noForwards;
 	result.invertCaption = file.to.options.invertCaption;
 	result.scheduled = (file.to.options.scheduled != 0);

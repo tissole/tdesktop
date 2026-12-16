@@ -267,6 +267,7 @@ public:
 	void unknownMessageDeleted(MsgId messageId);
 	void rememberDeletedMessage(MsgId messageId);
 	[[nodiscard]] bool isMessageDeleted(MsgId messageId) const;
+	[[nodiscard]] bool isUnknownMessageDeleted(MsgId messageId) const;
 	void applyDialogTopMessage(MsgId topMessageId);
 	[[nodiscard]] bool applyTopMessageHint(MsgId id, TimeId date);
 	[[nodiscard]] bool topMessageHintActive(MsgId id) const;
@@ -747,6 +748,7 @@ private:
 		std::unique_ptr<Data::ComposeStash>> _composeStashes;
 
 	base::flat_map<MsgId, TimeId> _deletedMessages;
+	base::flat_map<MsgId, TimeId> _unknownDeletedMessages;
 
 	QString _topPromotedMessage;
 	QString _topPromotedType;

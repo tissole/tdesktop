@@ -1554,7 +1554,7 @@ bool Application::transferPreventsQuit() {
 	const auto total = dlCount + ulCount + fwCount;
 	if (!total) {
 		return false;
-	}	}
+	}
 	auto window = activePrimaryWindow();
 	if (!window) {
 		for (const auto &[index, account] : _domain->accounts()) {

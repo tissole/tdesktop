@@ -1207,7 +1207,7 @@ void Settings::addFromSerialized(
 			}
 		}
 		if (languageCodesFormat == kLanguageCodesFormat) {
-			const auto remaining = tail.size() - int(tailStream.pos());
+			const auto remaining = tail.size() - int(tailStream.device()->pos());
 			if (remaining == 3 * int(sizeof(qint32))) {
 				auto forwardEverSet = qint32();
 				auto groupingEverSet = qint32();

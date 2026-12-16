@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "data/components/sponsored_messages.h"
 #include "data/data_channel.h"
+#include "data/data_file_hash.h"
 #include "data/data_histories.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
@@ -30,6 +31,7 @@ constexpr auto kAddedFeedFilterId = 0;
 constexpr auto kReadRetryDelay = crl::time(5000);
 constexpr auto kReadRetryDelayMax = crl::time(600'000);
 constexpr auto kRefreshPeersPerRequest = 100;
+constexpr auto kRefreshPause = crl::time(16000); // max 2 batches of 100 peers in 30s per account
 constexpr auto kVisitBackgroundTimeout = 5 * 60 * crl::time(1000);
 
 [[nodiscard]] Data::MessagePosition PositionFromMTP(
@@ -488,6 +490,7 @@ void NewsFeed::applyForYou(const MTPDfeed_forYouFeed &data) {
 NewsReadMark::NewsReadMark(not_null<ApiWrap*> api)
 : _session(&api->session())
 , _api(&api->instance())
+, _refreshTimer([=] { sendRefresh(); })
 , _retryTimer([=] { send(); }) {
 }
 
@@ -573,7 +576,9 @@ void NewsReadMark::send() {
 	} else if (!NewsFeedBefore(_mark, _pending.till)) {
 		dropPending();
 		return;
-	} else if (_retryTimer.isActive() || _refreshesLeft > 0) {
+	} else if (_retryTimer.isActive()
+		|| _refreshInFlight
+		|| !_refreshPeers.empty()) {
 		return;
 	}
 	_sent = base::take(_pending);
@@ -662,34 +667,85 @@ NewsReadMark::Unread NewsReadMark::CurrentUnread(
 }
 
 void NewsReadMark::requestRefresh(const base::flat_set<PeerId> &channels) {
-	auto histories = std::vector<not_null<History*>>();
 	for (const auto peerId : channels) {
-		if (const auto history = TrackedHistory(_session, peerId)) {
-			histories.push_back(history);
+		if (TrackedHistory(_session, peerId)) {
+			_refreshPeers.push_back(peerId);
 		}
 	}
-	const auto count = int(histories.size());
-	for (auto from = 0; from < count; from += kRefreshPeersPerRequest) {
-		const auto till = std::min(from + kRefreshPeersPerRequest, count);
-		auto peers = QVector<MTPInputDialogPeer>();
-		auto sent = SentUnread();
-		peers.reserve(till - from);
-		sent.reserve(till - from);
-		for (auto i = from; i != till; ++i) {
-			const auto history = histories[i];
+	postponeRefresh();
+}
+
+void NewsReadMark::postponeRefresh() {
+	if (_refreshInFlight || _refreshPeers.empty()) {
+		return;
+	}
+	const auto now = crl::now();
+	if (now < _refreshNextAt) {
+		_refreshTimer.callOnce(_refreshNextAt - now);
+		return;
+	}
+	sendRefresh();
+}
+
+void NewsReadMark::sendRefresh() {
+	if (_refreshInFlight || _refreshPeers.empty()) {
+		return;
+	}
+	const auto now = crl::now();
+	if (now < _refreshNextAt) {
+		_refreshTimer.callOnce(_refreshNextAt - now);
+		return;
+	}
+	const auto count = std::min(
+		int(_refreshPeers.size()),
+		kRefreshPeersPerRequest);
+	auto batch = std::vector<PeerId>(
+		_refreshPeers.begin(),
+		_refreshPeers.begin() + count);
+	_refreshPeers.erase(
+		_refreshPeers.begin(),
+		_refreshPeers.begin() + count);
+	auto peers = QVector<MTPInputDialogPeer>();
+	auto sent = SentUnread();
+	peers.reserve(count);
+	sent.reserve(count);
+	for (const auto peerId : batch) {
+		if (const auto history = TrackedHistory(_session, peerId)) {
 			peers.push_back(MTP_inputDialogPeer(history->peer->input()));
 			sent.emplace(history->peer->id, CurrentUnread(history));
 		}
-		++_refreshesLeft;
-		_api.request(MTPmessages_GetPeerDialogs(
-			MTP_vector(std::move(peers))
-		)).done([=, sent = std::move(sent)](
-				const MTPmessages_PeerDialogs &result) {
-			refreshDone(sent, result);
-		}).fail([=] {
-			finishRefresh();
-		}).send();
 	}
+	if (peers.empty()) {
+		postponeRefresh();
+		finishRefresh();
+		return;
+	}
+	_refreshInFlight = true;
+	_api.request(MTPmessages_GetPeerDialogs(
+		MTP_vector(std::move(peers))
+	)).done([=, sent = std::move(sent)](
+			const MTPmessages_PeerDialogs &result) {
+		_refreshInFlight = false;
+		_refreshNextAt = crl::now() + kRefreshPause;
+		refreshDone(sent, result);
+		postponeRefresh();
+	}).fail([=, batch = std::move(batch)](const MTP::Error &error) {
+		_refreshInFlight = false;
+		const auto wait = Data::FloodWaitSeconds(error.type());
+		if (wait > 0) {
+			_refreshPeers.insert(
+				_refreshPeers.begin(),
+				batch.begin(),
+				batch.end());
+			_refreshNextAt = crl::now()
+				+ crl::time(wait) * 1000
+				+ kRefreshPause;
+		} else {
+			_refreshNextAt = crl::now() + kRefreshPause;
+		}
+		postponeRefresh();
+		finishRefresh();
+	}).handleFloodErrors().send();
 }
 
 void NewsReadMark::refreshDone(
@@ -772,7 +828,7 @@ void NewsReadMark::refreshDone(
 }
 
 void NewsReadMark::finishRefresh() {
-	if (!--_refreshesLeft && _pending.till) {
+	if (!_refreshInFlight && _refreshPeers.empty() && _pending.till) {
 		send();
 	}
 }

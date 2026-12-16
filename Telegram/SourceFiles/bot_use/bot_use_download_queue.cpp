@@ -274,7 +274,7 @@ void DownloadQueue::pump() {
 					}
 					pump();
 				});
-				(void)authOp;
+				Expects(authOp != 0);
 			} else if (waitingBot(i->second)) {
 				scheduleWake(i->second);
 			} else {

@@ -84,8 +84,8 @@ constexpr auto kMaxJitter = 1000;
 // window and keeps only the rate ceiling and the flood/cut handling active.
 [[nodiscard]] int FixedWindowFromEnvironment() {
 	static const auto result = []() -> int {
-		const auto value = std::getenv("TDESKTOP_DEDUP_CWND");
-		const auto parsed = value ? std::atoi(value) : 0;
+		const auto value = qgetenv("TDESKTOP_DEDUP_CWND");
+		const auto parsed = std::atoi(value.constData());
 		if (parsed <= 0) {
 			return 0;
 		}

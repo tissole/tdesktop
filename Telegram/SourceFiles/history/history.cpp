@@ -17,7 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/options.h"
 #include "base/unixtime.h"
 #include "calls/calls_instance.h"
-#include "core/application.h"#include "core/ui_integration.h"
+#include "core/application.h"
+#include "core/ui_integration.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/scheduled_messages.h"
@@ -3620,6 +3621,10 @@ void History::rememberDeletedMessage(MsgId messageId) {
 
 bool History::isMessageDeleted(MsgId messageId) const {
 	return _deletedMessages.contains(messageId);
+}
+
+bool History::isUnknownMessageDeleted(MsgId messageId) const {
+	return _unknownDeletedMessages.contains(messageId);
 }
 
 bool History::isServerSideUnread(not_null<const HistoryItem*> item) const {
